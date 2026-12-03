@@ -679,6 +679,14 @@ if ("yes".equals(testFollowSound)) {
         if (client == null) {
             client = new OkHttpClient.Builder()
                     .retryOnConnectionFailure(true)
+                    // Render на бесплатном тарифе просыпается до ~50 секунд.
+                    // Дефолтных 10 с не хватало: первый коннект падал с
+                    // SocketTimeoutException, и пользователь видел
+                    // «ошибку подключения», хотя сервер просто стартовал.
+                    .connectTimeout(45, TimeUnit.SECONDS)
+                    // Для WebSocket read timeout не должен рубить долгую
+                    // сессию: живость держит pingInterval.
+                    .readTimeout(0, TimeUnit.MILLISECONDS)
                     .pingInterval(20, TimeUnit.SECONDS)
                     .build();
         }
@@ -1068,7 +1076,10 @@ public void onFailure(
     wsConnected = false;
     activeSocket = null;
     lastSocketError = "HTTP=" + httpCode + " "
-            + String.valueOf(error);
+            + String.valueOf(error)
+            + (error instanceof java.net.SocketTimeoutException
+                    ? " (сервер Render просыпается, повторяю)"
+                    : "");
 
     if (socket == webSocket) {
         scheduleReconnect();

@@ -66,8 +66,9 @@ private int menuRowIndex = 0;
 
     private final okhttp3.OkHttpClient httpClient =
             new okhttp3.OkHttpClient.Builder()
+                    // /health на холодном Render может отвечать дольше 20 с.
                     .connectTimeout(
-                            20, java.util.concurrent.TimeUnit.SECONDS)
+                            45, java.util.concurrent.TimeUnit.SECONDS)
                     .readTimeout(
                             60, java.util.concurrent.TimeUnit.SECONDS)
                     .build();
