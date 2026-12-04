@@ -3996,7 +3996,7 @@ if (requestCode == PICK_DONATION_SOUND) {
         layout.setPadding(dp(12), dp(8), dp(12), dp(8));
 
         TextView info = new TextView(this);
-        info.setText("Ключи больше не встраиваются в APK. Введи те же значения, что заданы на сервере (Render). Они сохранятся только на этом телефоне.");
+        info.setText("Ключи больше не встраиваются в APK. Введи те же значения, что заданы на сервере (Render → Environment). Они сохранятся только на этом телефоне.\n\nЕсли сервер обновлён до новой версии, ключ переключения не нужен — смена аккаунта работает без него.");
         info.setTextColor(Color.rgb(190, 200, 240));
         info.setTextSize(13);
         layout.addView(info);
@@ -7720,11 +7720,51 @@ private void switchServerAccount(String rawUsername) {
 private void showSwitchError(String reason) {
     if (isFinishing() || isDestroyed()) return;
 
+    final String text = String.valueOf(reason);
+
+    // 403/«Invalid switch key» — сервер ещё на старой версии и требует
+    // ключ, которого нет в приложении. Объясняем два выхода, а не
+    // показываем сухой «код 403».
+    boolean keyProblem = text.contains("403")
+            || text.contains("Invalid switch key")
+            || text.contains("ключ");
+
+    if (!keyProblem) {
+        new AlertDialog.Builder(this)
+                .setTitle("Не удалось переключить аккаунт")
+                .setMessage(text)
+                .setPositiveButton("Понятно", null)
+                .show();
+        return;
+    }
+
     new AlertDialog.Builder(this)
-            .setTitle("Не удалось переключить аккаунт")
-            .setMessage(String.valueOf(reason))
-            .setPositiveButton("Понятно", null)
+            .setTitle("Сервер не принял ключ")
+            .setMessage("Сервер LiveGiftStudio ещё на старой версии "
+                    + "и требует ключ переключения.\n\n"
+                    + "Вариант 1 (проще): в Render открой сервис "
+                    + "livegiftstudio → Manual Deploy → "
+                    + "Deploy latest commit. После обновления ключ "
+                    + "больше не нужен.\n\n"
+                    + "Вариант 2: Render → Environment → "
+                    + "ACCOUNT_SWITCH_KEY — скопируй значение и вставь "
+                    + "его в «🔐 Ключи доступа».\n\n"
+                    + "Ответ сервера: " + text)
+            .setPositiveButton("Ввести ключ",
+                    (dialog, which) -> showServerKeysDialog())
+            .setNeutralButton("Открыть Render",
+                    (dialog, which) -> openUrl(
+                            "https://dashboard.render.com"))
+            .setNegativeButton("Закрыть", null)
             .show();
+}
+
+private void openUrl(String url) {
+    try {
+        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+    } catch (Exception error) {
+        message("Не удалось открыть ссылку");
+    }
 }
 
 private void forceReconnectNow() {
@@ -7758,7 +7798,7 @@ private void forceReconnectNow() {
 
                 runOnUiThread(() -> {
                     if (!isFinishing() && !isDestroyed()) {
-                        message("Не удалось переподключить: " + reason);
+                        showSwitchError(reason);
                     }
                 });
                 return;
