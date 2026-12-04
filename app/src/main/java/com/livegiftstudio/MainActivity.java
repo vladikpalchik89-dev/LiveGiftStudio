@@ -7875,6 +7875,21 @@ private void showSwitchError(String reason) {
         return;
     }
 
+    // 404 — на сервере старая версия, где нет команды переподключения.
+    if (text.contains("404")) {
+        new AlertDialog.Builder(this)
+                .setTitle("Сервер не знает команду")
+                .setMessage("Сервер LiveGiftStudio ещё на старой версии "
+                        + "и не поддерживает эту команду (HTTP 404).\n\n"
+                        + "Открой список аккаунтов и нажми «Сделать "
+                        + "активным» на нужном нике — это работает и на "
+                        + "старом сервере.\n\n"
+                        + "Ответ сервера: " + text)
+                .setPositiveButton("Понятно", null)
+                .show();
+        return;
+    }
+
     // 403/«Invalid switch key» — сервер ещё на старой версии и требует
     // ключ, которого нет в приложении. Объясняем два выхода, а не
     // показываем сухой «код 403».
@@ -7957,7 +7972,23 @@ private void forceReconnectNow() {
         }
 
         if (!answered) {
-            String error = tryReconnect();
+            // Старый сервер не знает /reconnect (отвечает 404), но
+            // /switch-account у него есть. Поэтому «Подключить сейчас»
+            // сначала пробует переключиться на уже активный ник.
+            String current = prefs.getString(
+                    "active_tiktok_account", "");
+
+            if (current == null || current.trim().isEmpty()) {
+                current = prefs.getString("tiktok_username", "");
+            }
+
+            String error;
+
+            if (current != null && !current.trim().isEmpty()) {
+                error = trySwitchAccount(current.trim());
+            } else {
+                error = tryReconnect();
+            }
 
             if (error != null) {
                 final String reason = error;
