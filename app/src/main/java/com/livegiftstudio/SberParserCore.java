@@ -10,15 +10,21 @@ import java.util.regex.Pattern;
  */
 public final class SberParserCore {
 
-    /** Сумма: «1 000 ₽», «1 000,50 ₽», «500 руб.». */
+    /** Сумма: «1 000 ₽», «1 000,50 ₽», «500 руб.», «+500 RUR». */
     private static final Pattern AMOUNT = Pattern.compile(
-            "(\\d{1,3}(?:[\\s\\u00A0\\u202F]\\d{3})*(?:[.,]\\d{1,2})?"
+            "([+]?\\s*\\d{1,3}(?:[\\s\\u00A0\\u202F\\u2009]\\d{3})*(?:[.,]\\d{1,2})?"
                     + "|\\d+(?:[.,]\\d{1,2})?)"
-                    + "[\\s\\u00A0\\u202F]*(?:₽|руб)");
+                    + "[\\s\\u00A0\\u202F\\u2009]*(?:₽|рублей|руб\\.?|RUR|RUB|р\\.|р)");
 
-    /** Отправитель: «от ИВАН И.», «От: Иван». */
+    /**
+     * Отправитель: «от ИВАН И.», «От: Иван», «Отправитель: Пётр».
+     * Разрешаем имя + фамилию + инициал, но не съедаем следующие слова.
+     */
     private static final Pattern SENDER = Pattern.compile(
-            "(?:^|\\s)от[:\\s]+([А-ЯЁA-Z][А-ЯЁA-Zа-яёa-z\\s.\\-]{1,40})",
+            "(?:^|\\s)(?:от|отправитель)[:\\s]+"
+                    + "([А-ЯЁA-Z][А-ЯЁA-Zа-яёa-z\\-]*"
+                    + "(?:\\s+[А-ЯЁA-Z](?![а-яёa-z])\\.?)?"
+                    + "(?:\\s+[А-ЯЁA-Z][А-ЯЁA-Zа-яёa-z\\-]*)?)",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     private static final String[] BALANCE_MARKERS = {
@@ -26,8 +32,8 @@ public final class SberParserCore {
     };
 
     private static final String[] OUTGOING_MARKERS = {
-            "списан", "оплат", "покупк", "перевод выполнен",
-            "вы перевели", "исходящ", "комисси"
+            "списан", "снят", "оплат", "покупк", "перевод выполнен",
+            "вы перевели", "исходящ"
     };
 
     private SberParserCore() {
@@ -77,9 +83,11 @@ public final class SberParserCore {
                 || lower.contains("зачисл")
                 || lower.contains("поступл")
                 || lower.contains("получен")
+                || lower.contains("пришл")
                 || lower.contains("перевед")
                 || lower.contains("перевел")
-                || lower.contains("перевод");
+                || lower.contains("перевод")
+                || lower.contains("деньги");
     }
 
     public static double parseAmount(String text) {
@@ -94,8 +102,9 @@ public final class SberParserCore {
         }
 
         String raw = matcher.group(1)
-                .replaceAll("[\\s\\u00A0\\u202F]", "")
-                .replace(',', '.');
+                .replaceAll("[\\s\\u00A0\\u202F\\u2009]", "")
+                .replace(',', '.')
+                .replace("+", "");
 
         try {
             return Double.parseDouble(raw);
@@ -117,6 +126,11 @@ public final class SberParserCore {
 
         String name = matcher.group(1)
                 .trim()
+                // Иногда после имени идёт «Сумма», «Перевод», «Баланс» —
+                // это уже не часть отправителя.
+                .replaceAll("(?iu)\\s+(сумма|перевод|баланс|комиссия|"
+                        + "зачисление|пополнение|остаток|доступно|карта|"
+                        + "счёт|счет|сбп|чек|подробнее).*$", "")
                 .replaceAll("[.,;:]+$", "")
                 .trim();
 

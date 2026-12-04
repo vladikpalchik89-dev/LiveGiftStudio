@@ -6432,6 +6432,32 @@ private void showTikTokAccounts() {
                 : "Оверлей не отвечает");
     }
 
+    private String buildSberLastInfo() {
+        String raw = prefs.getString("sber_last_raw", "");
+        long at = prefs.getLong("sber_last_raw_at", 0);
+        String result = prefs.getString("sber_last_result", "");
+
+        if (at == 0 && raw.isEmpty()) {
+            return "Последний push Сбера: ещё не приходил.";
+        }
+
+        StringBuilder info = new StringBuilder();
+        info.append("Последний push: ")
+                .append(raw.isEmpty() ? "(пустой)" : raw);
+
+        if (!result.isEmpty()) {
+            info.append("\nРезультат: ").append(result);
+        }
+
+        if (at > 0) {
+            info.append("\nКогда: ")
+                    .append(ago(System.currentTimeMillis() - at))
+                    .append(" назад");
+        }
+
+        return info.toString();
+    }
+
     private void showSberSettings() {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
@@ -6446,6 +6472,30 @@ private void showTikTokAccounts() {
         status.setTextColor(granted ? 0xFF00C853 : 0xFFFF1764);
         status.setPadding(0, 0, 0, dp(8));
         form.addView(status);
+
+        boolean overlayOn = OverlayService.isRunning();
+
+        TextView overlayStatus = new TextView(this);
+        overlayStatus.setText(overlayOn
+                ? "✅ Оверлей запущен"
+                : "❌ Оверлей не запущен — донаты не покажутся");
+        overlayStatus.setTextColor(
+                overlayOn ? 0xFF00C853 : 0xFFFF1764);
+        overlayStatus.setPadding(0, 0, 0, dp(8));
+        form.addView(overlayStatus);
+
+        TextView lastPush = new TextView(this);
+        lastPush.setText(buildSberLastInfo());
+        lastPush.setTextColor(0xFFBEC8F0);
+        lastPush.setTextSize(12);
+        lastPush.setPadding(0, dp(6), 0, dp(8));
+        form.addView(lastPush);
+
+        Button inspect = new Button(this);
+        inspect.setText("🔍 Показать уведомления Сбера из шторки");
+        inspect.setOnClickListener(v -> lastPush.setText(
+                SberNotificationListener.inspectActiveNotifications()));
+        form.addView(inspect);
 
         CheckBox enabled = new CheckBox(this);
         enabled.setText("Показывать донаты со Сбера");
@@ -6475,13 +6525,20 @@ private void showTikTokAccounts() {
         openAccess.setOnClickListener(v -> openSberAccessSettings());
         form.addView(openAccess);
 
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(form);
+
         new AlertDialog.Builder(this)
                 .setTitle("🏦 Донаты со СберБанка")
                 .setMessage("Приложение читает push СберБанка о поступлении "
                         + "и показывает их как донаты: оверлей, звук, "
                         + "озвучка и сумма в цели сбора."
-                        + "\n\nРаботает, пока запущен оверлей.")
-                .setView(form)
+                        + "\n\nРаботает, пока запущен оверлей."
+                        + "\n\nЕсли донаты не приходят: разреши доступ "
+                        + "к уведомлениям, включи оверлей и проверь в "
+                        + "Сбере, что push показывают текст и сумму "
+                        + "(Настройки → Уведомления).")
+                .setView(scroll)
                 .setPositiveButton("Сохранить", (dialog, which) -> {
                     prefs.edit()
                             .putBoolean("sber_enabled", enabled.isChecked())

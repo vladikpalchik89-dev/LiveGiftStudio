@@ -24,6 +24,13 @@ public class SberParserCoreTest {
     }
 
     @Test
+    public void parsesPlusAndOtherCurrencies() {
+        assertEquals(500d, SberParserCore.parseAmount("+500 ₽"), 0.001);
+        assertEquals(500d, SberParserCore.parseAmount("500 RUR"), 0.001);
+        assertEquals(1000d, SberParserCore.parseAmount("1 000 рублей"), 0.001);
+    }
+
+    @Test
     public void cutsBalanceInMiddle() {
         String body = SberParserCore.cutBalance(
                 "Перевод 500 ₽. Баланс: 12 000 ₽");
@@ -47,6 +54,9 @@ public class SberParserCoreTest {
         assertTrue(SberParserCore.isOutgoing("перевод выполнен"));
         assertTrue(SberParserCore.isOutgoing("вы перевели 500 ₽"));
         assertFalse(SberParserCore.isOutgoing("вам перевели 500 ₽"));
+        // «без комиссии» — это входящий перевод, не списание.
+        assertFalse(SberParserCore.isOutgoing(
+                "перевод 500 ₽ без комиссии"));
     }
 
     @Test
@@ -54,6 +64,7 @@ public class SberParserCoreTest {
         assertTrue(SberParserCore.looksIncoming("вам перевели 500 ₽"));
         assertTrue(SberParserCore.looksIncoming("перевод от ивана"));
         assertTrue(SberParserCore.looksIncoming("зачисление 100 ₽"));
+        assertTrue(SberParserCore.looksIncoming("деньги пришли"));
         assertFalse(SberParserCore.looksIncoming("просто уведомление"));
     }
 
@@ -61,6 +72,10 @@ public class SberParserCoreTest {
     public void senderIsParsedCaseInsensitively() {
         assertEquals("Иван", SberParserCore.extractSender("Перевод от: Иван."));
         assertEquals("иван", SberParserCore.extractSender("Перевод от: иван."));
+        assertEquals("Пётр Иванов",
+                SberParserCore.extractSender("Отправитель: Пётр Иванов."));
+        assertEquals("ИВАН И",
+                SberParserCore.extractSender("Перевод от: ИВАН И. Сумма 500 ₽"));
     }
 
     @Test
