@@ -7649,12 +7649,6 @@ private void editTikTokAccount(int index) {
             .show();
 }
 private void switchServerAccount(String rawUsername) {
-    if (switchKey().isEmpty()) {
-        message(MainActivity.this.getString(
-                R.string.s_pereklyuchenie_akkaunta_ne_nastroeno_v_etoy_sborke));
-        return;
-    }
-
     String username = String.valueOf(
             rawUsername == null ? "" : rawUsername)
             .trim()
