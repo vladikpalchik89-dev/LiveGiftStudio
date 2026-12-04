@@ -148,6 +148,10 @@ private String selectedAnimationType = "follower";
     private final ExecutorService switchExecutor =
             Executors.newSingleThreadExecutor();
 
+    // Последний ник, который пытались сделать активным. Нужен кнопке
+    // «Повторить» в окне ошибки, чтобы не заставлять искать аккаунт заново.
+    private String lastSwitchUsername = "";
+
     private SharedPreferences prefs;
     private LinearLayout container;
     private TextView statsText;
@@ -7662,9 +7666,27 @@ private void switchServerAccount(String rawUsername) {
         return;
     }
 
+    lastSwitchUsername = username;
+
     message("Переключаю сервер на @" + username + "…");
 
     switchExecutor.execute(() -> {
+        // Render на бесплатном тарифе засыпает после ~15 минут тишины.
+        // Пока /health не ответил 200, любой запрос возвращает 502/503.
+        // Будим сервер сами и только потом переключаем аккаунт.
+        if (!wakeServer(150000)) {
+            final String reason = "Сервер Render не проснулся за 2,5 минуты "
+                    + "(HTTP 503). Это не ошибка приложения. "
+                    + "Подожди минуту и нажми «Повторить».";
+
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    showSwitchError(reason);
+                }
+            });
+            return;
+        }
+
         // 1. Через уже открытый сокет, если он реально подключён.
         long startedAt = System.currentTimeMillis();
 
@@ -7688,10 +7710,11 @@ private void switchServerAccount(String rawUsername) {
             }
         }
 
-        // 2. Сокет молчит — идём обычным HTTP.
+        // 2. Сокет молчит — идём обычным HTTP. Холодный Render может
+        // ответить 502/503 ещё пару раз, поэтому не сдаёмся после первой.
         String error = null;
 
-        for (int attempt = 0; attempt < 2; attempt++) {
+        for (int attempt = 0; attempt < 3; attempt++) {
             error = trySwitchAccount(username);
 
             if (error == null) {
@@ -7699,11 +7722,17 @@ private void switchServerAccount(String rawUsername) {
                 return;
             }
 
-            try {
-                Thread.sleep(1000);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
-                return;
+            if (attempt < 2) {
+                boolean waking = error.contains("502")
+                        || error.contains("503")
+                        || error.contains("429");
+
+                try {
+                    Thread.sleep(waking ? 15000L : 3000L);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
             }
         }
 
@@ -7717,10 +7746,100 @@ private void switchServerAccount(String rawUsername) {
     });
 }
 
+/**
+ * Будит Render и ждёт, пока /health вернёт 200.
+ * Возвращает true, если сервер готов принимать запросы.
+ */
+private boolean wakeServer(long budgetMs) {
+    final String healthUrl =
+            "https://livegiftstudio.onrender.com/health";
+    long deadline = System.currentTimeMillis() + budgetMs;
+    int attempt = 0;
+
+    while (System.currentTimeMillis() < deadline) {
+        attempt++;
+        HttpURLConnection connection = null;
+
+        try {
+            connection = (HttpURLConnection)
+                    new URL(healthUrl).openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(45000);
+            connection.setReadTimeout(45000);
+            connection.setRequestProperty(
+                    "User-Agent", "LiveGiftStudio-Android");
+
+            if (connection.getResponseCode() == 200) {
+                return true;
+            }
+        } catch (Exception ignored) {
+            // Спит, стартует, нет сети — просто пробуем ещё раз.
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+
+        long left = deadline - System.currentTimeMillis();
+        if (left <= 0) break;
+
+        try {
+            Thread.sleep(Math.min(10000L, left));
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    return false;
+}
+
 private void showSwitchError(String reason) {
     if (isFinishing() || isDestroyed()) return;
 
     final String text = String.valueOf(reason);
+    String lower = text.toLowerCase(Locale.ROOT);
+
+    // 502/503 — Render спит или перезапускается. Это не настройки
+    // и не ключ, поэтому предлагаем просто повторить.
+    if (text.contains("502") || text.contains("503")) {
+        new AlertDialog.Builder(this)
+                .setTitle("Render просыпается")
+                .setMessage("Сервер LiveGiftStudio на бесплатном тарифе "
+                        + "засыпает без запросов. Сейчас он поднимается "
+                        + "и отвечает HTTP 503.\n\n"
+                        + "Подожди 1–2 минуты и нажми «Повторить» — "
+                        + "данные и ключи при этом не теряются.\n\n"
+                        + "Ответ сервера: " + text)
+                .setPositiveButton("Повторить", (dialog, which) -> {
+                    if (!lastSwitchUsername.isEmpty()) {
+                        switchServerAccount(lastSwitchUsername);
+                    } else {
+                        forceReconnectNow();
+                    }
+                })
+                .setNegativeButton("Закрыть", null)
+                .show();
+        return;
+    }
+
+    // 429 — лимит запросов TikTok/EulerStream. Частые переподключения
+    // только продлевают паузу, поэтому просим подождать.
+    if (text.contains("429")
+            || lower.contains("rate limit")
+            || lower.contains("too many")) {
+        new AlertDialog.Builder(this)
+                .setTitle("Лимит запросов")
+                .setMessage("TikTok ограничил частоту подключений (HTTP 429). "
+                        + "Обычно пауза длится до 30 минут.\n\n"
+                        + "Не нажимай «Подключить сейчас» и «Сделать "
+                        + "активным» много раз подряд — от этого лимит "
+                        + "только продлевается. Подожди и попробуй снова.\n\n"
+                        + "Ответ сервера: " + text)
+                .setPositiveButton("Понятно", null)
+                .show();
+        return;
+    }
 
     // 403/«Invalid switch key» — сервер ещё на старой версии и требует
     // ключ, которого нет в приложении. Объясняем два выхода, а не
@@ -7771,6 +7890,19 @@ private void forceReconnectNow() {
     message(MainActivity.this.getString(R.string.s_proshu_server_podklyuchitsya_zanovo));
 
     executor.execute(() -> {
+        // Сначала будим Render: на спящем инстансе сокет не откроется.
+        if (!wakeServer(150000)) {
+            final String reason = "Сервер Render не проснулся за 2,5 минуты "
+                    + "(HTTP 503). Подожди минуту и нажми «Подключить сейчас» ещё раз.";
+
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    showSwitchError(reason);
+                }
+            });
+            return;
+        }
+
         long startedAt = System.currentTimeMillis();
         boolean answered = false;
 
@@ -7950,7 +8082,7 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
 
     private void checkServerConnection(String username) {
         executor.execute(() -> {
-            final int maxAttempts = 4;
+            final int maxAttempts = 6;
 
             for (int attempt = 1; attempt <= maxAttempts; attempt++) {
                 HttpURLConnection connection = null;
@@ -7984,10 +8116,10 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
 
                     if (code == 502 || code == 503) {
                         runOnUiThread(() -> message(
-                                "Сервер не поднялся за минуту (HTTP "
+                                "Сервер не поднялся за 2,5 минуты (HTTP "
                                         + code + "). Это Render, а не "
-                                        + "приложение: подожди 2–3 "
-                                        + "минуты и повтори."));
+                                        + "приложение: подожди минуту "
+                                        + "и повтори."));
                         return;
                     }
 
