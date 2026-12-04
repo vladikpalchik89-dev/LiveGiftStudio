@@ -7379,6 +7379,40 @@ private void showTikTokAccounts() {
                     .append(" назад\n");
         }
 
+        out.append("\nОЗВУЧКА\n");
+
+        out.append("Движок TTS: ")
+                .append(OverlayService.ttsReady
+                        ? "✅ готов"
+                        : "❌ не готов")
+                .append('\n');
+
+        out.append("Озвучка чата: ")
+                .append(OverlayService.chatSpeechEnabled
+                        ? "включена"
+                        : "❌ выключена (включи обратно в "
+                        + "«🎙️ Настроить голос и озвучку»)")
+                .append('\n');
+
+        long mutedLeft = OverlayService.ttsMutedUntil - now;
+
+        if (mutedLeft > 0) {
+            out.append("Пауза TTS: ещё ")
+                    .append((mutedLeft + 59999) / 60000)
+                    .append(" мин\n");
+        }
+
+        out.append("Фраз в очереди: ")
+                .append(OverlayService.pendingSpeechCount())
+                .append(" из 3\n");
+
+        if (!OverlayService.ttsReady) {
+            out.append("Подсказка: проверь в настройках телефона ")
+                    .append("«Синтез речи» и наличие русского голоса. ")
+                    .append("Если голос есть — сервис повторит запуск ")
+                    .append("сам в течение минуты.\n");
+        }
+
         out.append("\nСЕРВЕР\n");
 
         try {

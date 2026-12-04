@@ -112,8 +112,8 @@ private void startForegroundNotification() {
             serviceAction(ACTION_TEST_GIFT, 3);
     PendingIntent reconnectPendingIntent =
             serviceAction(ACTION_RECONNECT_WS, 4);
-    PendingIntent ttsMutePendingIntent =
-            serviceAction(ACTION_TOGGLE_TTS_MUTE, 5);
+    // Кнопку «TTS 5 мин» убрали: её слишком часто нажимали случайно,
+    // и озвучка молчала пять минут. Управление осталось в приложении.
 
     Notification.Builder builder =
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -140,10 +140,6 @@ private void startForegroundNotification() {
                     android.R.drawable.ic_menu_rotate,
                     "Рестарт WS",
                     reconnectPendingIntent)
-            .addAction(
-                    android.R.drawable.ic_btn_speak_now,
-                    "TTS 5 мин",
-                    ttsMutePendingIntent)
             .addAction(
                     android.R.drawable.ic_menu_close_clear_cancel,
                     "Остановить",
@@ -266,12 +262,22 @@ private void startForegroundNotification() {
     private MediaPlayer currentPlayer;
     private TextToSpeech textToSpeech;
 
-    private boolean ttsReady = false;
+    // Состояние озвучки видно в диагностике приложения.
+    public static volatile boolean ttsReady = false;
+    public static volatile boolean chatSpeechEnabled = true;
+    public static volatile long ttsMutedUntil = 0;
+
     // Сколько фраз стоит в очереди синтезатора. Без ограничения
     // активный чат уводил озвучку на минуты вперёд.
-    private final AtomicInteger pendingSpeech = new AtomicInteger();
-    private volatile boolean chatSpeechEnabled = true;
-    private volatile long ttsMutedUntil = 0;
+    private static final AtomicInteger pendingSpeech = new AtomicInteger();
+
+    // Если движок принял фразу, но не прислал onDone/onError, счётчик
+    // залипал и озвучка навсегда замолчала. Protect-таймер сбрасывает её.
+    private static final long SPEECH_TIMEOUT_MS = 25000L;
+    private final java.util.Map<String, Runnable> speechTimeouts =
+            new java.util.HashMap<>();
+    private Runnable ttsRecoveryTask;
+    private int ttsInitAttempts = 0;
 
     // Один общий дедуп для WebSocket и прямого опроса DonationAlerts.
     // Доступ из двух потоков: main (WS) и donationExecutor (опрос).
@@ -336,45 +342,7 @@ public void onCreate() {
     windowManager = (WindowManager)
             getSystemService(WINDOW_SERVICE);
 
-        textToSpeech = new TextToSpeech(
-                this,
-                status -> {
-                    if (status == TextToSpeech.SUCCESS
-                            && textToSpeech != null) {
-
-                        int result = textToSpeech.setLanguage(
-                                new Locale("ru", "RU"));
-
-                        ttsReady =
-                                result != TextToSpeech.LANG_MISSING_DATA
-                                && result != TextToSpeech.LANG_NOT_SUPPORTED;
-
-                        applySavedVoice();
-                        applyVoiceTuning();
-
-                        android.util.Log.d(
-                                TAG,
-                                "TTS ready: " + ttsReady);
-                    }
-                }
-        );
-
-        textToSpeech.setOnUtteranceProgressListener(
-                new UtteranceProgressListener() {
-            @Override
-            public void onStart(String utteranceId) {
-            }
-
-            @Override
-            public void onDone(String utteranceId) {
-                speechFinished();
-            }
-
-            @Override
-            public void onError(String utteranceId) {
-                speechFinished();
-            }
-        });
+        initTextToSpeech();
 
         connectToServer();
         startDonationPolling();
@@ -2148,16 +2116,193 @@ private void removeOverlay() {
     }
 }
 
+    public static int pendingSpeechCount() {
+        return pendingSpeech.get();
+    }
+
+    /**
+     * Создаёт/пересоздаёт TTS. Если движок не поднялся — повторяем
+     * несколько раз, а не остаёмся навсегда с ttsReady=false.
+     */
+    private void initTextToSpeech() {
+        if (destroyed) return;
+
+        try {
+            if (textToSpeech != null) {
+                textToSpeech.shutdown();
+            }
+        } catch (Exception ignored) {
+        }
+
+        ttsReady = false;
+        textToSpeech = null;
+
+        try {
+            textToSpeech = new TextToSpeech(this, status -> {
+                if (status != TextToSpeech.SUCCESS || textToSpeech == null) {
+                    android.util.Log.e(TAG,
+                            "TTS init failed, status=" + status);
+                    scheduleTtsRecovery();
+                    return;
+                }
+
+                int result = textToSpeech.setLanguage(
+                        new Locale("ru", "RU"));
+
+                // На некоторых прошивках LANG_MISSING_DATA возвращается,
+                // хотя русский голос в списке есть. Пробуем выбрать его
+                // напрямую, затем падаем на системную локаль.
+                if (result == TextToSpeech.LANG_MISSING_DATA
+                        || result == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    boolean foundRussian = false;
+                    try {
+                        java.util.Set<Voice> voices =
+                                textToSpeech.getVoices();
+
+                        if (voices != null) {
+                            for (Voice voice : voices) {
+                                Locale locale = voice.getLocale();
+
+                                if (locale != null && "ru".equalsIgnoreCase(
+                                        locale.getLanguage())) {
+                                    textToSpeech.setVoice(voice);
+                                    foundRussian = true;
+                                    break;
+                                }
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+
+                    if (!foundRussian) {
+                        textToSpeech.setLanguage(Locale.getDefault());
+                    }
+                }
+
+                ttsReady = true;
+                ttsInitAttempts = 0;
+
+                applySavedVoice();
+                applyVoiceTuning();
+
+                android.util.Log.d(TAG, "TTS ready: " + ttsReady);
+            });
+
+            textToSpeech.setOnUtteranceProgressListener(
+                    new UtteranceProgressListener() {
+                @Override
+                public void onStart(String utteranceId) {
+                }
+
+                @Override
+                public void onDone(String utteranceId) {
+                    speechFinished(utteranceId);
+                }
+
+                @Override
+                public void onError(String utteranceId) {
+                    speechFinished(utteranceId);
+                    handleTtsError(utteranceId, -1);
+                }
+
+                @Override
+                public void onError(String utteranceId, int errorCode) {
+                    speechFinished(utteranceId);
+                    handleTtsError(utteranceId, errorCode);
+                }
+            });
+        } catch (Exception error) {
+            android.util.Log.e(TAG,
+                    "TTS constructor error: " + error);
+            scheduleTtsRecovery();
+        }
+    }
+
+    private void handleTtsError(
+            String utteranceId, int errorCode) {
+        android.util.Log.e(TAG,
+                "TTS error utterance=" + utteranceId
+                        + ", code=" + errorCode
+                        + ", ready=" + ttsReady);
+
+        // Любая ошибка синтеза — повод пересоздать движок. Повторы
+        // защищены от наложения общим ttsRecoveryTask.
+        scheduleTtsRecovery();
+    }
+
+    private void scheduleTtsRecovery() {
+        if (destroyed || ttsRecoveryTask != null) return;
+
+        ttsRecoveryTask = () -> {
+            ttsRecoveryTask = null;
+
+            if (destroyed) return;
+
+            ttsInitAttempts++;
+
+            if (ttsInitAttempts > 8) {
+                android.util.Log.e(TAG,
+                        "TTS recovery gives up after "
+                                + ttsInitAttempts + " attempts");
+                return;
+            }
+
+            long delay = Math.min(
+                    60000L, 3000L * ttsInitAttempts);
+
+            android.util.Log.w(TAG,
+                    "TTS recovery #" + ttsInitAttempts
+                            + " in " + delay + " ms");
+
+            handler.postDelayed(() -> {
+                if (!destroyed) {
+                    initTextToSpeech();
+                }
+            }, delay);
+        };
+
+        handler.postDelayed(ttsRecoveryTask, 1500L);
+    }
+
     private void stopSpeech() {
         if (textToSpeech != null) {
-            textToSpeech.stop();
+            try {
+                textToSpeech.stop();
+            } catch (Exception ignored) {
+            }
+        }
+
+        synchronized (speechTimeouts) {
+            for (Runnable watchdog : speechTimeouts.values()) {
+                handler.removeCallbacks(watchdog);
+            }
+            speechTimeouts.clear();
         }
 
         pendingSpeech.set(0);
     }
 
     private void speechFinished() {
-        if (pendingSpeech.get() > 0) {
+        speechFinished(null);
+    }
+
+    private void speechFinished(String utteranceId) {
+        boolean counted = true;
+
+        if (utteranceId != null && !utteranceId.isEmpty()) {
+            synchronized (speechTimeouts) {
+                Runnable watchdog = speechTimeouts.remove(utteranceId);
+
+                if (watchdog != null) {
+                    handler.removeCallbacks(watchdog);
+                } else {
+                    // Уже учтено таймаутом или повторным колбэком.
+                    counted = false;
+                }
+            }
+        }
+
+        if (counted && pendingSpeech.get() > 0) {
             pendingSpeech.decrementAndGet();
         }
     }
@@ -2677,18 +2822,12 @@ private void applyVoiceTuning() {
 private void speakTextForUser(
         String username, String text) {
 
-    android.util.Log.e(TAG,
+    android.util.Log.d(TAG,
             "SPEAK CALLED: user=" + username
-                    + ", text=" + text
                     + ", ttsReady=" + ttsReady
-                    + ", ttsNull=" + (textToSpeech == null)
-                    + ", destroyed=" + destroyed);
+                    + ", pending=" + pendingSpeech.get());
 
-    if (textToSpeech == null || !ttsReady
-            || text == null || text.trim().isEmpty()) {
-
-        android.util.Log.e(TAG,
-                "SPEAK SKIPPED: TTS not ready or text empty");
+    if (destroyed || text == null || text.trim().isEmpty()) {
         return;
     }
 
@@ -2697,12 +2836,31 @@ private void speakTextForUser(
         return;
     }
 
-    if (pendingSpeech.get() >= 3) {
-        android.util.Log.d(
-                TAG,
-                "SPEAK SKIPPED: очередь озвучки заполнена");
+    if (textToSpeech == null || !ttsReady) {
+        android.util.Log.w(TAG,
+                "SPEAK SKIPPED: TTS not ready, requesting recovery");
+        scheduleTtsRecovery();
         return;
     }
+
+    // Защита от залипания: если движок принял фразу, но не вызвал
+    // onDone/onError, pendingSpeech мог остаться > 0 навсегда.
+    // Даём старой очереди время, затем сбрасываем счётчик и продолжаем.
+    if (pendingSpeech.get() >= 3) {
+        synchronized (speechTimeouts) {
+            if (!speechTimeouts.isEmpty()) {
+                android.util.Log.w(TAG,
+                        "SPEAK SKIPPED: очередь занята, "
+                                + pendingSpeech.get() + " фраз(ы)");
+                return;
+            }
+        }
+
+        android.util.Log.w(TAG,
+                "SPEAK RECOVERY: счётчик залип, сбрасываю очередь");
+        pendingSpeech.set(0);
+    }
+
     // Голос, тон и скорость берём из настроек. Раньше они выбирались
     // случайно для каждого сообщения — из-за этого голос «прыгал»
     // и звучал как робот.
@@ -2739,17 +2897,59 @@ private void speakTextForUser(
         spokenText = spokenText.substring(0, 220) + "…";
     }
 
+    String utteranceId =
+            "LiveGiftStudio_" + System.currentTimeMillis() + "_"
+                    + pendingSpeech.get();
+
+    Runnable watchdog = () -> {
+        synchronized (speechTimeouts) {
+            speechTimeouts.remove(utteranceId);
+        }
+
+        if (pendingSpeech.get() > 0) {
+            pendingSpeech.decrementAndGet();
+        }
+
+        android.util.Log.w(TAG,
+                "SPEAK TIMEOUT: " + utteranceId);
+    };
+
+    synchronized (speechTimeouts) {
+        speechTimeouts.put(utteranceId, watchdog);
+    }
+
+    handler.postDelayed(watchdog, SPEECH_TIMEOUT_MS);
+
     pendingSpeech.incrementAndGet();
 
-    int speakResult = textToSpeech.speak(
-            spokenText,
-            TextToSpeech.QUEUE_ADD,
-            params,
-            "LiveGiftStudio_" + System.currentTimeMillis()
-    );
+    int speakResult;
+
+    try {
+        speakResult = textToSpeech.speak(
+                spokenText,
+                TextToSpeech.QUEUE_ADD,
+                params,
+                utteranceId
+        );
+    } catch (Exception error) {
+        speakResult = TextToSpeech.ERROR;
+        android.util.Log.e(TAG,
+                "SPEAK EXCEPTION: " + error);
+    }
 
     if (speakResult != TextToSpeech.SUCCESS) {
-        speechFinished();
+        handler.removeCallbacks(watchdog);
+
+        synchronized (speechTimeouts) {
+            speechTimeouts.remove(utteranceId);
+        }
+
+        speechFinished(null);
+
+        android.util.Log.e(TAG,
+                "SPEAK FAILED result=" + speakResult
+                        + ", rebuilding TTS");
+        scheduleTtsRecovery();
     }
 }
 
@@ -2778,9 +2978,17 @@ android.util.Log.e(
         TAG,
         "OVERLAY SERVICE DESTROYED"
 );
+        if (ttsRecoveryTask != null) {
+            handler.removeCallbacks(ttsRecoveryTask);
+            ttsRecoveryTask = null;
+        }
+
         if (textToSpeech != null) {
             stopSpeech();
-            textToSpeech.shutdown();
+            try {
+                textToSpeech.shutdown();
+            } catch (Exception ignored) {
+            }
             textToSpeech = null;
             ttsReady = false;
         }
