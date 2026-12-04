@@ -384,6 +384,60 @@ function getUserAvatar(data) {
   return url;
 }
 
+// Признаки «своих»: модератор, подписчик, друг, топ-донатер, владелец.
+// Android использует их в режиме «озвучивать только команду».
+function getUserFlags(data) {
+  const user = data?.user || data || {};
+
+  const badges = Array.isArray(user.badges)
+    ? user.badges
+    : (Array.isArray(user.userBadges)
+      ? user.userBadges
+      : (user.badge ? [user.badge] : []));
+
+  const badgeHint = badges
+    .map((badge) => {
+      if (!badge) return "";
+      if (typeof badge === "string") return badge;
+      return String(
+        badge.badgeSceneType ??
+        badge.type ??
+        badge.name ??
+        ""
+      );
+    })
+    .join(" ");
+
+  return {
+    isModerator: Boolean(
+      user.isModerator ||
+      user.is_moderator ||
+      data?.isModerator ||
+      /moderator|модератор/i.test(badgeHint)
+    ),
+    isSubscriber: Boolean(
+      user.isSubscriber ||
+      user.is_subscriber ||
+      data?.isSubscriber
+    ),
+    isFriend: Boolean(
+      user.isFriend ||
+      user.is_friend ||
+      data?.isFriend
+    ),
+    isTopGifter: Boolean(
+      user.isTopGifter ||
+      user.is_top_gifter ||
+      data?.isTopGifter
+    ),
+    isOwner: Boolean(
+      user.isOwner ||
+      user.is_owner ||
+      data?.isOwner
+    )
+  };
+}
+
 function getGiftName(data) {
   return data?.giftDetails?.giftName ||
     data?.extendedGiftInfo?.name ||
@@ -1032,6 +1086,7 @@ connection.on(WebcastEvent.GIFT || "gift", (data) => {
         type: "chat",
         username: getUserName(data),
         comment,
+        ...getUserFlags(data),
         timestamp: Date.now()
       });
     });

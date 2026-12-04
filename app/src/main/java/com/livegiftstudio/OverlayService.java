@@ -177,6 +177,12 @@ private void startForegroundNotification() {
     private static final String SOCKET_URL =
             "wss://livegiftstudio.onrender.com/events";
 
+    // Список по умолчанию для фильтра комментариев. Пользователь может
+    // изменить его в приложении (🚫 Фильтр слов).
+    public static final String DEFAULT_FILTER_WORDS =
+            "блядь,бля,хуй,хуя,хуе,пизда,пиздец,ебать,ебал,ёб,"
+                    + "сука,мудак,мудила,долбоёб,залупа,шлюха,нахуй,охуел";
+
     private final Handler handler =
             new Handler(Looper.getMainLooper());
 
@@ -901,10 +907,14 @@ android.util.Log.e(
                 + ", comment=" + comment
 );
 
-                        final String finalComment = comment.trim();
+                        final String finalComment =
+                                filterBadWords(comment.trim());
                         final String finalUsername = username;
+                        final boolean teamAllowed =
+                                isTeamVoiceAllowed(event, username);
 
                         if (chatSpeechEnabled
+                                && teamAllowed
                                 && !finalComment.isEmpty()) {
 
                             handler.post(() -> {
@@ -1033,10 +1043,18 @@ if (type.equals("test_donation")) {
                             playGiftSound(gift);
                             requestWidgetUpdate();
 
-                            speakText(
-                                    "Подарок " + gift
-                                            + ". Отправил "
-                                            + username);
+                            // Озвучку подарков можно выключить полностью
+                            // (останется только звук) или не называть ник.
+                            if (prefs.getBoolean(
+                                    "gift_speech_enabled", true)) {
+                                boolean withNick = prefs.getBoolean(
+                                        "gift_speech_nick", true);
+
+                                speakText(withNick
+                                        ? "Подарок " + gift
+                                                + ". Отправил " + username
+                                        : "Подарок " + gift);
+                            }
                         }
                     });
 
@@ -1079,7 +1097,9 @@ public void onFailure(
             + String.valueOf(error)
             + (error instanceof java.net.SocketTimeoutException
                     ? " (сервер Render просыпается, повторяю)"
-                    : "");
+                    : (httpCode == 502 || httpCode == 503
+                            ? " (Render стартует, жду и повторяю)"
+                            : ""));
 
     if (socket == webSocket) {
         scheduleReconnect();
@@ -1120,7 +1140,7 @@ public void onFailure(
             return;
         }
 
-        int[] delays = {5, 10, 20, 30};
+        int[] delays = {5, 10, 20, 30, 60};
         int index = Math.min(reconnectAttempts, delays.length - 1);
         long delayMs = delays[index] * 1000L;
 
@@ -2140,6 +2160,82 @@ private void removeOverlay() {
         if (pendingSpeech.get() > 0) {
             pendingSpeech.decrementAndGet();
         }
+    }
+
+    // Фильтр плохих слов: включён/выключен в приложении.
+    // Найденные слова заменяются на *** и в озвучке, и в тексте.
+    private String filterBadWords(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+
+        if (!prefs.getBoolean("chat_filter_enabled", false)) {
+            return text;
+        }
+
+        String raw = prefs.getString(
+                "chat_filter_words", DEFAULT_FILTER_WORDS);
+
+        if (raw == null || raw.trim().isEmpty()) {
+            return text;
+        }
+
+        String result = text;
+
+        for (String token : raw.split("[,;\\s]+")) {
+            String word = token.trim();
+
+            if (word.length() < 2) {
+                continue;
+            }
+
+            try {
+                result = result.replaceAll(
+                        "(?iu)" + java.util.regex.Pattern.quote(word),
+                        "***");
+            } catch (Exception ignored) {
+            }
+        }
+
+        return result;
+    }
+
+    // Режим «озвучивать только команду»: модераторы, подписчики, друзья
+    // и топ-донатеры приходят с сервера флагами. Остальных можно
+    // перечислить вручную в настройках (chat_team_list).
+    private boolean isTeamVoiceAllowed(
+            JSONObject event, String username) {
+
+        if (!prefs.getBoolean("chat_voice_team_only", false)) {
+            return true;
+        }
+
+        if (event != null
+                && (event.optBoolean("isModerator", false)
+                || event.optBoolean("isSubscriber", false)
+                || event.optBoolean("isFriend", false)
+                || event.optBoolean("isTopGifter", false)
+                || event.optBoolean("isOwner", false))) {
+            return true;
+        }
+
+        String nick = String.valueOf(
+                username == null ? "" : username)
+                .trim()
+                .replaceFirst("^@", "");
+
+        String list = prefs.getString("chat_team_list", "");
+
+        for (String token : list.split("[,;\\s]+")) {
+            String member = token.trim().replaceFirst("^@", "");
+
+            if (!member.isEmpty()
+                    && member.equalsIgnoreCase(nick)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // 30 вариантов звучания и настройка громкости.

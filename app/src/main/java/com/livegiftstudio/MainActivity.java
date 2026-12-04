@@ -729,6 +729,13 @@ addMenuRow(
             message("Запросил обновление курса — обновится в течение нескольких секунд");
         }
 );
+
+ addMenuRow(
+        "🚫\nФильтр\nслов", 0xFFFF1764,
+        "👥\nОзвучка\nкоманды", 0xFF00D6B7,
+        v -> showBadWordFilterDialog(),
+        v -> showTeamVoiceDialog()
+);
     
     statsText = new TextView(this);
     statsText.setTextColor(Color.WHITE);
@@ -3005,6 +3012,109 @@ if (requestCode == PICK_DONATION_SOUND) {
 }
 
     
+    private void showBadWordFilterDialog() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(16), dp(8), dp(16), dp(8));
+
+        CheckBox enabled = new CheckBox(this);
+        enabled.setText("Включить фильтр плохих слов");
+        enabled.setTextColor(Color.WHITE);
+        enabled.setTextSize(16);
+        enabled.setChecked(prefs.getBoolean(
+                "chat_filter_enabled", false));
+        layout.addView(enabled);
+
+        TextView hint = new TextView(this);
+        hint.setText("Слова через запятую или с новой строки. "
+                + "Найденные в комментарии заменяются на *** "
+                + "и не озвучиваются целиком.");
+        hint.setTextColor(0xFFBEC8F0);
+        hint.setTextSize(13);
+        hint.setPadding(0, dp(6), 0, dp(8));
+        layout.addView(hint);
+
+        EditText words = new EditText(this);
+        words.setText(prefs.getString(
+                "chat_filter_words",
+                OverlayService.DEFAULT_FILTER_WORDS));
+        words.setHint("слово1, слово2");
+        words.setTextSize(14);
+        words.setMinLines(4);
+        words.setGravity(Gravity.TOP | Gravity.START);
+        layout.addView(words);
+
+        new AlertDialog.Builder(this)
+                .setTitle("🚫 Фильтр плохих слов")
+                .setView(layout)
+                .setPositiveButton("Сохранить", (dialog, which) -> {
+                    boolean on = enabled.isChecked();
+
+                    prefs.edit()
+                            .putBoolean("chat_filter_enabled", on)
+                            .putString("chat_filter_words",
+                                    words.getText().toString().trim())
+                            .apply();
+
+                    message(on
+                            ? "Фильтр слов включён"
+                            : "Фильтр слов выключен");
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void showTeamVoiceDialog() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(16), dp(8), dp(16), dp(8));
+
+        CheckBox onlyTeam = new CheckBox(this);
+        onlyTeam.setText("Озвучивать только команду и модераторов");
+        onlyTeam.setTextColor(Color.WHITE);
+        onlyTeam.setTextSize(16);
+        onlyTeam.setChecked(prefs.getBoolean(
+                "chat_voice_team_only", false));
+        layout.addView(onlyTeam);
+
+        TextView hint = new TextView(this);
+        hint.setText("Модераторы, подписчики, друзья и топ-донатеры "
+                + "определяются сервером автоматически. Остальных "
+                + "добавь в список: по одному нику через запятую.\n\n"
+                + "Когда режим выключен — озвучиваются все комментарии.");
+        hint.setTextColor(0xFFBEC8F0);
+        hint.setTextSize(13);
+        hint.setPadding(0, dp(6), 0, dp(8));
+        layout.addView(hint);
+
+        EditText members = new EditText(this);
+        members.setText(prefs.getString("chat_team_list", ""));
+        members.setHint("@ник1, @ник2");
+        members.setTextSize(14);
+        members.setMinLines(3);
+        members.setGravity(Gravity.TOP | Gravity.START);
+        layout.addView(members);
+
+        new AlertDialog.Builder(this)
+                .setTitle("👥 Озвучка команды")
+                .setView(layout)
+                .setPositiveButton("Сохранить", (dialog, which) -> {
+                    boolean on = onlyTeam.isChecked();
+
+                    prefs.edit()
+                            .putBoolean("chat_voice_team_only", on)
+                            .putString("chat_team_list",
+                                    members.getText().toString().trim())
+                            .apply();
+
+                    message(on
+                            ? "Озвучиваются только команда и модераторы"
+                            : "Озвучиваются все комментарии");
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
     private void showVoiceSettings() {
         final float savedPitch = prefs.getFloat("voice_pitch", 1.0f);
         final float savedRate = prefs.getFloat("voice_rate", 0.95f);
@@ -3142,6 +3252,20 @@ if (requestCode == PICK_DONATION_SOUND) {
         nickBox.setChecked(prefs.getBoolean("chat_speech_nick", true));
         layout.addView(nickBox);
 
+        android.widget.CheckBox giftSpeechBox = new android.widget.CheckBox(this);
+        giftSpeechBox.setText("🎁 Озвучивать подарки голосом (выкл = только звук)");
+        giftSpeechBox.setTextColor(Color.WHITE);
+        giftSpeechBox.setTextSize(16);
+        giftSpeechBox.setChecked(prefs.getBoolean("gift_speech_enabled", true));
+        layout.addView(giftSpeechBox);
+
+        android.widget.CheckBox giftNickBox = new android.widget.CheckBox(this);
+        giftNickBox.setText("🎁 Называть ник отправителя подарка");
+        giftNickBox.setTextColor(Color.WHITE);
+        giftNickBox.setTextSize(16);
+        giftNickBox.setChecked(prefs.getBoolean("gift_speech_nick", true));
+        layout.addView(giftNickBox);
+
         Button personas = new Button(this);
         personas.setText(MainActivity.this.getString(R.string.s_obrazy_golosa));
         personas.setOnClickListener(v -> {
@@ -3238,6 +3362,8 @@ if (requestCode == PICK_DONATION_SOUND) {
                             .putInt("voice_volume", volume[0])
                             .putBoolean("chat_speech_enabled", chatBox.isChecked())
                             .putBoolean("chat_speech_nick", nickBox.isChecked())
+                            .putBoolean("gift_speech_enabled", giftSpeechBox.isChecked())
+                            .putBoolean("gift_speech_nick", giftNickBox.isChecked())
                             .apply();
 
                     Intent intent = new Intent(
@@ -7128,6 +7254,15 @@ private void showTikTokAccounts() {
 
             int code = response.code();
 
+            if (code == 502 || code == 503) {
+                out.append("Ответ: HTTP ").append(code).append('\n')
+                        .append("Подсказка: Render просыпается или ")
+                        .append("перезапускается. Подожди 30–60 с ")
+                        .append("и открой диагностику снова.\n");
+                response.close();
+                return out.toString();
+            }
+
             if (code != 200) {
                 out.append("Ответ: HTTP ").append(code).append('\n');
                 response.close();
@@ -7648,59 +7783,103 @@ if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
 
     private void checkServerConnection(String username) {
         executor.execute(() -> {
-            HttpURLConnection connection = null;
+            final int maxAttempts = 4;
 
-            try {
-                connection = (HttpURLConnection)
-                        new URL("https://livegiftstudio.onrender.com/")
-                                .openConnection();
-                connection.setRequestMethod("GET");
-                connection.setConnectTimeout(15000);
-                connection.setReadTimeout(15000);
+            for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                HttpURLConnection connection = null;
+                final int attemptNo = attempt;
 
-                int code = connection.getResponseCode();
+                try {
+                    connection = (HttpURLConnection)
+                            new URL("https://livegiftstudio.onrender.com/")
+                                    .openConnection();
+                    connection.setRequestMethod("GET");
+                    // Холодный старт Render может занимать до ~50 секунд.
+                    connection.setConnectTimeout(45000);
+                    connection.setReadTimeout(45000);
 
-                if (code < 200 || code >= 300) {
-                    runOnUiThread(() ->
-                            message("Ошибка сервера: " + code));
+                    int code = connection.getResponseCode();
+
+                    // 502/503 — инстанс ещё поднимается после сна или
+                    // деплоя. Это не ошибка настроек, поэтому ждём сами.
+                    if ((code == 502 || code == 503)
+                            && attemptNo < maxAttempts) {
+                        runOnUiThread(() -> message(
+                                "Render просыпается (HTTP " + code
+                                        + "), жду "
+                                        + (attemptNo * 10) + " с…"));
+                        try {
+                            Thread.sleep(attemptNo * 10000L);
+                        } catch (InterruptedException ignored) {
+                        }
+                        continue;
+                    }
+
+                    if (code == 502 || code == 503) {
+                        runOnUiThread(() -> message(
+                                "Сервер не поднялся за минуту (HTTP "
+                                        + code + "). Это Render, а не "
+                                        + "приложение: подожди 2–3 "
+                                        + "минуты и повтори."));
+                        return;
+                    }
+
+                    if (code < 200 || code >= 300) {
+                        runOnUiThread(() ->
+                                message("Ошибка сервера: " + code));
+                        return;
+                    }
+
+                    StringBuilder body = new StringBuilder();
+
+                    try (java.io.BufferedReader reader =
+                                 new java.io.BufferedReader(
+                                         new java.io.InputStreamReader(
+                                                 connection.getInputStream(),
+                                                 StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = reader.readLine()) != null) {
+                            body.append(line);
+                        }
+                    }
+
+                    JSONObject status = new JSONObject(body.toString());
+                    String serverUsername = status.optString("tiktok", "");
+                    boolean enabled = status.optBoolean("tiktokEnabled", false);
+
+                    runOnUiThread(() -> {
+                        if (!serverUsername.equalsIgnoreCase(username)) {
+                            message("В Render указан другой ник: @" + serverUsername
+                                    + ". Проверь TIKTOK_USERNAME.");
+                        } else if (!enabled) {
+                            message(MainActivity.this.getString(R.string.s_server_rabotaet_no_vklyuchi_tiktok_enabled_true_v));
+                        } else {
+                            message("Сервер настроен на @" + username
+                                    + ". Теперь проверь подключение во время эфира.");
+                        }
+                    });
                     return;
-                }
 
-                StringBuilder body = new StringBuilder();
-
-                try (java.io.BufferedReader reader =
-                             new java.io.BufferedReader(
-                                     new java.io.InputStreamReader(
-                                             connection.getInputStream(),
-                                             StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        body.append(line);
+                } catch (Exception e) {
+                    if (attemptNo < maxAttempts) {
+                        runOnUiThread(() -> message(
+                                "Сервер не отвечает, попытка "
+                                        + attemptNo + " из "
+                                        + maxAttempts + "…"));
+                        try {
+                            Thread.sleep(attemptNo * 10000L);
+                        } catch (InterruptedException ignored) {
+                        }
+                        continue;
                     }
-                }
 
-                JSONObject status = new JSONObject(body.toString());
-                String serverUsername = status.optString("tiktok", "");
-                boolean enabled = status.optBoolean("tiktokEnabled", false);
-
-                runOnUiThread(() -> {
-                    if (!serverUsername.equalsIgnoreCase(username)) {
-                        message("В Render указан другой ник: @" + serverUsername
-                                + ". Проверь TIKTOK_USERNAME.");
-                    } else if (!enabled) {
-                        message(MainActivity.this.getString(R.string.s_server_rabotaet_no_vklyuchi_tiktok_enabled_true_v));
-                    } else {
-                        message("Сервер настроен на @" + username
-                                + ". Теперь проверь подключение во время эфира.");
+                    runOnUiThread(() ->
+                            message(MainActivity.this.getString(R.string.s_ne_udalos_proverit_server_prover_internet)));
+                    return;
+                } finally {
+                    if (connection != null) {
+                        connection.disconnect();
                     }
-                });
-
-            } catch (Exception e) {
-                runOnUiThread(() ->
-                        message(MainActivity.this.getString(R.string.s_ne_udalos_proverit_server_prover_internet)));
-            } finally {
-                if (connection != null) {
-                    connection.disconnect();
                 }
             }
         });
