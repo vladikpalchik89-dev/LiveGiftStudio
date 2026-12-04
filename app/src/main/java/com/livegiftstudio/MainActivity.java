@@ -7,6 +7,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentValues;
 import android.content.ContentUris;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -6410,11 +6411,45 @@ private void showTikTokAccounts() {
     }
 
     private void openSberAccessSettings() {
+        // Сначала пробуем открыть сразу карточку нашего приложения в списке
+        // «Доступ к уведомлениям» — так пользователю не нужно искать её самому.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                ComponentName component = new ComponentName(
+                        this, SberNotificationListener.class);
+                Intent detail = new Intent(
+                        Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS);
+                detail.putExtra(
+                        Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                        component.flattenToString());
+                startActivity(detail);
+                return;
+            } catch (Exception ignored) {
+                // MIUI и некоторые прошивки не поддерживают карточку —
+                // откроем общий список ниже.
+            }
+        }
+
         try {
             startActivity(new Intent(
                     Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
         } catch (Exception error) {
             message("Не удалось открыть настройки доступа");
+        }
+    }
+
+    /**
+     * Android 13+ запрещает включать «Доступ к уведомлениям» приложениям,
+     * установленным не из магазина. Разрешение выдаётся только вручную:
+     * страница приложения → ⋮ → «Разрешить ограниченные настройки».
+     */
+    private void openAppInfo() {
+        try {
+            startActivity(new Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception error) {
+            message("Не удалось открыть страницу приложения");
         }
     }
 
@@ -6490,6 +6525,47 @@ private void showTikTokAccounts() {
         lastPush.setTextSize(12);
         lastPush.setPadding(0, dp(6), 0, dp(8));
         form.addView(lastPush);
+
+        // Android 13 запрещает включать доступ к уведомлениям для APK,
+        // установленных не из магазина. Показываем точный порядок действий.
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            TextView warn = new TextView(this);
+            warn.setText("⚠️ Переключатель не включается? Это ограничение "
+                    + "Android 13 для приложений не из Play Market."
+                    + "\n\n1. Нажми «О приложении» ниже."
+                    + "\n2. В правом верхнем углу — ⋮ (три точки)."
+                    + "\n3. Выбери «Разрешить ограниченные настройки»."
+                    + "\n4. Вернись и включи «Доступ к уведомлениям».");
+            warn.setTextColor(0xFFFFB300);
+            warn.setTextSize(13);
+            warn.setPadding(0, 0, 0, dp(8));
+            form.addView(warn);
+
+            Button appInfoButton = new Button(this);
+            appInfoButton.setText("1. Открыть «О приложении»");
+            appInfoButton.setOnClickListener(v -> openAppInfo());
+            form.addView(appInfoButton);
+
+            Button accessButton = new Button(this);
+            accessButton.setText("2. Открыть «Доступ к уведомлениям»");
+            accessButton.setOnClickListener(v -> openSberAccessSettings());
+            form.addView(accessButton);
+
+            TextView recheck = new TextView(this);
+            recheck.setText("🔄 Проверить снова");
+            recheck.setTextColor(0xFF087BFF);
+            recheck.setPadding(0, dp(8), 0, 0);
+            recheck.setOnClickListener(v -> {
+                if (sberAccessGranted()) {
+                    status.setText("✅ Доступ к уведомлениям включён");
+                    status.setTextColor(0xFF00C853);
+                    message("Доступ к уведомлениям включён");
+                } else {
+                    message("Доступ пока не включён");
+                }
+            });
+            form.addView(recheck);
+        }
 
         Button inspect = new Button(this);
         inspect.setText("🔍 Показать уведомления Сбера из шторки");
