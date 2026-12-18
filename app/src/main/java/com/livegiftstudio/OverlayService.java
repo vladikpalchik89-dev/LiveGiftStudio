@@ -51,7 +51,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import okhttp3.OkHttpClient;
+import okhttp3.MediaType;
 import okhttp3.Request;
+import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
@@ -187,6 +189,10 @@ private void startForegroundNotification() {
     private View overlayView;
     private SharedPreferences prefs;
 
+    // Экшены: события эфира уходят внешним сервисам (OBS-мост, n8n,
+    // самописный бот) обычным HTTP POST. Клиент один на всё приложение.
+    private OkHttpClient webhookClient;
+
     private static volatile OverlayService instance = null;
 
     // Виджеты эфира: цель сбора, топ лайков, топ подарков.
@@ -291,7 +297,12 @@ private void startForegroundNotification() {
     public static volatile boolean donationFailoverActive = false;
     public static volatile long lastDonationPollAt = 0;
     private String lastGiftEventKey = "";
-private long lastGiftEventTime = 0;
+    private long lastGiftEventTime = 0;
+    // Комбо: тот же зритель шлёт тот же подарок с растущим repeatCount.
+    // Звук запускаем один раз, а не перезапускаем на каждом тике.
+    private String lastComboKey = "";
+    private int lastComboCount = 0;
+    private long lastComboTime = 0;
     private Runnable removeTask;
     private Runnable reconnectTask;
     private int reconnectAttempts = 0;
@@ -739,6 +750,11 @@ android.util.Log.d(
                     // видеть, когда зритель жалуется на пропавший донат.
                     EventLog.add(type, text);
 
+                    // Экшены наружу: вебхук уходит до фильтров показа,
+                    // потому что внешнему сервису нужны все события,
+                    // включая те, что на оверлее не показываются.
+                    postWebhook(type, text);
+
                     // Ответ на переключение аккаунта по сокету.
                     if (type.equals("switch_result")) {
                         final boolean ok =
@@ -962,6 +978,9 @@ if (type.equals("test_donation")) {
 
                     String username = event.optString(
                             "username", "Зритель");
+
+                    String giftId = event.optString(
+                            "giftId", "");
                     
                     int count = event.optInt("repeatCount", 1);
 
@@ -988,6 +1007,43 @@ if (type.equals("test_donation")) {
                     lastGiftEventKey = giftEventKey;
                     lastGiftEventTime = now;
 
+                    // Продолжение комбо: тот же зритель шлёт тот же
+                    // подарок с растущим repeatCount. Звук уже играет —
+                    // перезапускать его на каждом тике не нужно.
+                    String comboKey = username + "|" + gift;
+                    boolean comboContinuation =
+                            comboKey.equals(lastComboKey)
+                                    && count > lastComboCount
+                                    && now - lastComboTime < 15000;
+
+                    lastComboKey = comboKey;
+                    lastComboCount = count;
+                    lastComboTime = now;
+
+                    String soundKey = getGiftKey(gift);
+                    String soundSpec = prefs.getString(
+                            "gift_sound_" + soundKey, null);
+
+                    android.util.Log.d(
+                            TAG,
+                            "GIFT: name='" + gift + "' id=" + giftId
+                                    + " count=" + count
+                                    + " key=" + soundKey
+                                    + " sound=" + (soundSpec == null
+                                            ? "standard"
+                                            : soundSpec)
+                                    + (comboContinuation
+                                            ? " (combo continuation)"
+                                            : ""));
+
+                    EventLog.add(
+                            "sound",
+                            "🎵 " + gift
+                                    + " → ключ " + soundKey
+                                    + ", звук: " + (soundSpec == null
+                                            ? "стандартный"
+                                            : soundSpec));
+
                     // Комбо приходит несколькими событиями: в топ
                     // пишем только его завершение, иначе сумма
                     // задваивается.
@@ -1004,11 +1060,16 @@ if (type.equals("test_donation")) {
                                     + "\n@" + username;
 
                     int giftCoins = getGiftCoins(gift);
+                    final boolean playSound = !comboContinuation;
 
                     handler.post(() -> {
                         if (!destroyed) {
                             showGift(message, gift);
-                            playGiftSound(gift);
+
+                            if (playSound) {
+                                playGiftSound(gift);
+                            }
+
                             requestWidgetUpdate();
 
                             // Озвучку подарков можно выключить полностью
@@ -1215,6 +1276,15 @@ private int getGiftImageResource(String gift) {
             getPackageName()
     );
 
+    // Для «Коронки» отдельной иконки нет — берём иконку короны.
+    if (resourceId == 0 && "little_crown".equals(key)) {
+        resourceId = getResources().getIdentifier(
+                "gift_crown",
+                "drawable",
+                getPackageName()
+        );
+    }
+
     if (resourceId == 0) {
         resourceId = getResources().getIdentifier(
                 "gift_default",
@@ -1235,213 +1305,7 @@ private int getGiftCoins(String gift) {
 }
     
     private String getGiftKey(String gift) {
-        // «follower» и «donation» — служебные события, а не подарки.
-        // Иначе они могут совпасть с подарком из папки иконок
-        // (например, «Follower») и показать его цену.
-        if ("follower".equals(gift) || "donation".equals(gift)) {
-            return gift;
-        }
-
-        String name = gift.toLowerCase(Locale.ROOT);
-
-        // Подарки, добавленные вручную из папки с иконками, ищем первыми:
-        // у них русские названия, а общий ключ их не понимает.
-        String customKey = findCustomGiftKey(gift);
-
-        if (customKey != null) {
-            return customKey;
-        }
-
-                if (name.contains("rose_1")) return "rose_1";
-        if (name.contains("ice_cream_cone")) return "ice_cream_cone";
-        if (name.contains("you_are_amazing")) return "you_are_amazing";
-        if (name.contains("bravo")) return "bravo";
-        if (name.contains("confetti")) return "confetti";
-        if (name.contains("ticket")) return "ticket";
-        if (name.contains("corgi")) return "corgi";
-        if (name.contains("squirrel")) return "squirrel";
-        if (name.contains("pomegranate")) return "pomegranate";
-        if (name.contains("hat_moustache")) return "hat_moustache";
-        if (name.contains("from_the_heart")) return "from_the_heart";
-        if (name.contains("heart_from_hands")) return "heart_from_hands";
-        if (name.contains("friendship_pendant")) return "friendship_pendant";
-        if (name.contains("love_more")) return "love_more";
-        if (name.contains("flying_airplanes")) return "flying_airplanes";
-        if (name.contains("intense_reaction")) return "intense_reaction";
-        if (name.contains("slowmo")) return "slowmo";
-
-        if (name.contains("finger heart")
-                || name.contains("finger_heart")
-                || name.contains("сердечко пальцами")) {
-            return "finger_heart";
-        }
-        if (name.contains("rose") || name.contains("роза")) {
-            return "rose";
-        }
-        if (name.contains("heart") || name.contains("сердц")) {
-            return "heart";
-        }
-        if (name.contains("tiktok") || name.contains("тик ток")) {
-            return "tiktok";
-        }
-        if (name.contains("coffee") || name.contains("кофе")) {
-            return "coffee";
-        }
-        if (name.contains("ice cream")
-                || name.contains("ice_cream")
-                || name.contains("морожен")) {
-            return "ice_cream";
-        }
-        if (name.contains("perfume") || name.contains("парфюм")) {
-            return "perfume";
-        }
-        if (name.contains("love you")
-                || name.contains("love_you")
-                || name.contains("люблю тебя")) {
-            return "love_you";
-        }
-        if (name.contains("firework")
-                || name.contains("фейерверк")) {
-            return "fireworks";
-        }
-        if (name.contains("galaxy") || name.contains("галак")) {
-            return "galaxy";
-        }
-        if (name.contains("universe") || name.contains("вселен")) {
-            return "universe";
-        }
-        if (name.contains("lion") || name.equals("лев")) {
-            return "lion";
-        }
-        if (name.contains("diamond")
-                || name.contains("алмаз")
-                || name.contains("бриллиант")) {
-            return "diamond";
-        }
-        if (name.contains("crown") || name.contains("корона")) {
-            return "crown";
-        }
-        if (name.contains("unicorn") || name.contains("единорог")) {
-            return "unicorn";
-        }
-        if (name.contains("tiger") || name.contains("тигр")) {
-            return "tiger";
-        }
-        if (name.contains("castle") || name.contains("замок")) {
-            return "castle";
-        }
-        if (name.contains("sports car")
-                || name.contains("sports_car")) {
-            return "sports_car";
-        }
-        if (name.contains("yacht") || name.contains("яхта")) {
-            return "yacht";
-        }
-        if (name.contains("dragon flame")
-                || name.contains("dragon_flame")) {
-            return "dragon_flame";
-        }
-        if (name.contains("phoenix") || name.contains("феникс")) {
-            return "phoenix";
-        }
-        if (name.contains("rocket") || name.contains("ракета")) {
-            return "rocket";
-        }
-        if (name.contains("planet") || name.contains("планета")) {
-            return "planet";
-        }
-        if (name.contains("star") || name.equals("звезда")) {
-            return "star";
-        }
-        if (name.contains("lightning") || name.contains("молния")) {
-            return "lightning";
-        }
-        if (name.contains("football")) return "football";
-        if (name.contains("basketball")) return "basketball";
-        if (name.contains("cake") || name.equals("торт")) return "cake";
-        if (name.contains("birthday")) return "birthday";
-        if (name.contains("balloon")) return "balloon";
-        if (name.contains("bouquet") || name.contains("букет")) return "bouquet";
-        if (name.contains("teddy bear") || name.contains("teddy_bear")) return "teddy_bear";
-        if (name.contains("microphone") || name.contains("микрофон")) return "microphone";
-        if (name.contains("guitar") || name.contains("гитара")) return "guitar";
-        if (name.contains("drum") || name.contains("барабан")) return "drum";
-        if (name.contains("motorcycle")) return "motorcycle";
-        if (name.contains("train") || name.contains("поезд")) return "train";
-        if (name.contains("airplane") || name.contains("самолёт")
-                || name.contains("самолет")) return "airplane";
-        if (name.contains("house") || name.equals("дом")) return "house";
-        if (name.contains("ring") || name.contains("кольцо")) return "ring";
-        if (name.contains("watch") || name.contains("часы")) return "watch";
-        if (name.contains("money") || name.contains("деньги")) return "money";
-        if (name.contains("gold")) return "gold";
-        if (name.equals("fire") || name.equals("огонь")) return "fire";
-        if (name.contains("rainbow")) return "rainbow";
-        if (name.contains("butterfly")) return "butterfly";
-        if (name.contains("flower") || name.equals("цветок")) return "flower";
-        if (name.equals("cat") || name.equals("кот")) return "cat";
-        if (name.equals("dog") || name.equals("собака")) return "dog";
-        if (name.contains("rabbit") || name.contains("кролик")) return "rabbit";
-        if (name.contains("panda") || name.contains("панда")) return "panda";
-        if (name.contains("champagne")) return "champagne";
-        if (name.contains("trophy") || name.contains("кубок")) return "trophy";
-        if (name.contains("medal") || name.contains("медаль")) return "medal";
-        if (name.contains("love") || name.contains("любов")) return "love";
-        if (name.contains("music") || name.contains("музык")) return "music";
-        if (name.contains("cap") || name.contains("кепка")) return "cap";
-        if (name.contains("sunglasses") || name.contains("очки")) return "sunglasses";
-        if (name.contains("donut") || name.contains("пончик")) return "donut";
-        if (name.contains("swan") || name.contains("лебедь")) return "swan";
-        if (name.contains("concert") || name.contains("концерт")) return "concert";
-        if (name.contains("paper crane") || name.contains("paper_crane")) return "paper_crane";
-
-        // Любой подарок, которого нет в списке выше, получает свой ключ:
-        // у него будет отдельный звук и отдельная анимация.
-        String generic = name.trim()
-                .replaceAll("[^a-z0-9_ ]", "")
-                .replaceAll("\\s+", "_");
-
-        if (!generic.isEmpty()) {
-            return generic;
-        }
-
-        return "default";
-    }
-
-    private String findCustomGiftKey(String gift) {
-        try {
-            JSONArray custom = new JSONArray(
-                    prefs.getString("custom_gifts", "[]"));
-
-            String wanted = gift.toLowerCase(Locale.ROOT)
-                    .replaceAll("[^\\p{L}\\p{N}]+", " ")
-                    .replace('ё', 'е')
-                    .trim();
-
-            if (wanted.isEmpty()) return null;
-
-            for (int i = 0; i < custom.length(); i++) {
-                JSONObject item = custom.optJSONObject(i);
-
-                if (item == null) continue;
-
-                String key = item.optString("key", "");
-                String label = item.optString("name", "")
-                        .toLowerCase(Locale.ROOT)
-                        .replaceAll("[^\\p{L}\\p{N}]+", " ")
-                        .replace('ё', 'е')
-                        .trim();
-
-                if (key.isEmpty() || label.isEmpty()) continue;
-
-                if (wanted.equals(label) || wanted.contains(label)) {
-                    return key;
-                }
-            }
-        } catch (Exception ignored) {
-        }
-
-        return null;
+        return GiftSound.getGiftKey(prefs, gift);
     }
 
     private int[] getColors(String gift) {
@@ -1479,7 +1343,8 @@ private int getGiftCoins(String gift) {
                     Color.rgb(220, 0, 100)
             };
         }
-        if (name.contains("crown") || name.contains("корона")) {
+        if (name.contains("crown") || name.contains("корона")
+                || name.contains("коронк")) {
             return new int[]{
                     Color.rgb(255, 215, 0),
                     Color.rgb(190, 100, 0)
@@ -1493,33 +1358,7 @@ private int getGiftCoins(String gift) {
     }
 
     private int getSoundResource(String gift) {
-        String name = gift.toLowerCase(Locale.ROOT);
-
-        if (name.contains("rose") || name.contains("роза")) {
-            return R.raw.gift_rose;
-        }
-        if (name.contains("heart") || name.contains("сердц")) {
-            return R.raw.gift_heart;
-        }
-        if (name.contains("galaxy") || name.contains("universe")
-                || name.contains("галак") || name.contains("вселен")) {
-            return R.raw.gift_galaxy;
-        }
-        if (name.contains("lion") || name.contains("лев")
-                || name.contains("тигр") || name.contains("unicorn")) {
-            return R.raw.gift_lion;
-        }
-        if (name.contains("diamond") || name.contains("алмаз")) {
-            return R.raw.gift_diamond;
-        }
-        if (name.contains("firework") || name.contains("фейерверк")) {
-            return R.raw.gift_fireworks;
-        }
-        if (name.contains("crown") || name.contains("корона")) {
-            return R.raw.gift_crown;
-        }
-
-        return R.raw.gift_default;
+        return GiftSound.builtInSoundResource(getGiftKey(gift));
     }
 
     private void playGiftSound(String gift) {
@@ -4120,4 +3959,97 @@ private static class GifView extends View {
         postInvalidateDelayed(33);
     }
 }
+
+    // POST события на адрес из настроек. Ошибки — только в лог:
+    // вебхук не должен ронять оверлей, а повторная отправка
+    // рискует продублировать алерт или экшен на другом конце.
+    private void postWebhook(String type, String rawEvent) {
+        if (type.isEmpty() || type.equals("switch_result")) {
+            return;
+        }
+
+        if (prefs == null
+                || !prefs.getBoolean("webhook_enabled", false)) {
+            return;
+        }
+
+        String url = prefs.getString("webhook_url", "").trim();
+
+        if (!url.startsWith("http://")
+                && !url.startsWith("https://")) {
+            return;
+        }
+
+        String allowed = prefs.getString("webhook_events", "");
+
+        if (!allowed.isEmpty()) {
+            boolean match = false;
+
+            for (String item : allowed.split(",")) {
+                if (item.trim().equalsIgnoreCase(type)) {
+                    match = true;
+                    break;
+                }
+            }
+
+            if (!match) {
+                return;
+            }
+        }
+
+        try {
+            JSONObject body = new JSONObject();
+            body.put("type", type);
+            body.put("receivedAt", System.currentTimeMillis());
+            body.put("event", new JSONObject(rawEvent));
+
+            Request.Builder builder = new Request.Builder()
+                    .url(url)
+                    .post(RequestBody.create(
+                            body.toString(),
+                            MediaType.parse(
+                                    "application/json; charset=utf-8")))
+                    .header("X-LiveGiftStudio-Event", type);
+
+            String secret =
+                    prefs.getString("webhook_secret", "").trim();
+
+            if (!secret.isEmpty()) {
+                builder.header(
+                        "X-LiveGiftStudio-Secret", secret);
+            }
+
+            if (webhookClient == null) {
+                webhookClient = new OkHttpClient.Builder()
+                        .connectTimeout(5, TimeUnit.SECONDS)
+                        .readTimeout(5, TimeUnit.SECONDS)
+                        .build();
+            }
+
+            webhookClient.newCall(builder.build())
+                    .enqueue(new okhttp3.Callback() {
+                        @Override
+                        public void onFailure(
+                                okhttp3.Call call,
+                                java.io.IOException error) {
+                            android.util.Log.d(
+                                    TAG,
+                                    "Вебхук не доставлен: "
+                                            + error.getMessage());
+                        }
+
+                        @Override
+                        public void onResponse(
+                                okhttp3.Call call,
+                                okhttp3.Response response) {
+                            response.close();
+                        }
+                    });
+        } catch (Exception error) {
+            android.util.Log.d(
+                    TAG,
+                    "Вебхук пропущен: "
+                            + error.getMessage());
+        }
+    }
 }

@@ -154,9 +154,21 @@ private String selectedAnimationType = "follower";
 
     private SharedPreferences prefs;
     private LinearLayout container;
+    private LinearLayout sectionHost;
+    private LinearLayout tabStrip;
+    private String activeSection = "live";
+
+    // Подписи кнопок открытой вкладки: нужны, чтобы «переименовать
+    // кнопку» показывало только то, что сейчас на экране.
+    private final List<String> rowLabelKeys = new ArrayList<>();
+    private final List<String> rowLabelNames = new ArrayList<>();
+
     private TextView statsText;
     private MediaPlayer previewPlayer;
     private MediaPlayer sfxPreview;
+    // Имя файла для подписи «какой звук стоит» на карточке подарка.
+    private final HashMap<String, String> soundNameCache =
+            new HashMap<>();
 // Категория, в которую сейчас добавляем звук
 private String libraryCategory;
 
@@ -298,6 +310,33 @@ private final String[][] giftCatalog = {
             "🔫 Лазер", "🎮 8-бит", "🧾 Касса", "🥁 Дробь",
             "🙌 Овации", "🪄 Магия", "🤖 Робот", "🎶 Свисток",
             "🐱 Кот", "😂 Смех"
+    };
+
+    // Звуки в стиле TikFinity / MyInstants (файлы tf_*.mp3 в res/raw).
+    private static final String[] TIKFINITY_SFX = {
+            "tf_vine_boom", "tf_bruh", "tf_anime_wow", "tf_rizz",
+            "tf_among_us", "tf_huh_cat", "tf_apple_pay",
+            "tf_wrong_answer", "tf_dun_dun_dun", "tf_metal_gear",
+            "tf_and_what_is_it", "tf_come_here", "tf_come_on_new_bear",
+            "tf_cry_poop", "tf_dimon_from_the_brigade", "tf_evil_laugh",
+            "tf_go_sleep", "tf_haven39t_figured_it_out_yet",
+            "tf_how_good_it_is_here", "tf_i_am_30",
+            "tf_i_want_to_defecate", "tf_i39ll_break_your_arm_goat",
+            "tf_nu_nu_nu", "tf_shame_to_the_end",
+            "tf_yes_i39m_so_responsible"
+    };
+
+    private static final String[] TIKFINITY_SFX_NAMES = {
+            "💥 Вайн Бум", "😑 Bruh", "😲 Вау (аниме)", "😏 Rizz",
+            "🚀 Among Us", "🐱 Хм? (кот)", "💳 Apple Pay",
+            "❌ Неверный ответ", "🎺 Дун-дун-дун", "❗ Тревога (Metal Gear)",
+            "🤨 Это что такое?", "👉 Иди сюда", "🐻 Ну давай, новый мишка",
+            "😭 Плак-плак", "🕺 Димон из бригады", "😈 Злодейский смех",
+            "😴 Иди спать", "🤔 Ещё не догадался?",
+            "😌 Как же тут хорошо", "🎂 Мне 30",
+            "🚽 Хочу покакать", "🦵 Сломаю руку, козёл",
+            "🤷 Ну-ну-ну", "😳 Позор до конца",
+            "😇 Да, я ответственный"
     };
 
     @Override
@@ -488,268 +527,487 @@ setBackgroundColor(
     hero.addView(subtitle);
 
     TextView heroChips = new TextView(this);
-    heroChips.setText(MainActivity.this.getString(R.string.s_podarki_zvuki_animacii));
+    heroChips.setText("Sound Alerts · TTS · Overlays · Goals · Actions");
     heroChips.setTextSize(12);
     heroChips.setTextColor(0xFF8FE3FF);
     heroChips.setGravity(Gravity.CENTER);
     hero.addView(heroChips);
 
-    addSectionHeader("🎁 ПОДАРКИ И ЗВУКИ");
+    // Меню как в TikFinity: вкладки сверху, на телефоне это
+    // прокручиваемая полоса вместо боковой панели десктопа.
+    tabStrip = new LinearLayout(this);
+    tabStrip.setOrientation(LinearLayout.HORIZONTAL);
 
-    addMenuRow(
-        "🎁\nПодарки\nи мои звуки", 0xFFFF1493,
-        "🎙️\nНастроить\nголос и озвучку", 0xFF008CFF,
-        v -> showGiftCatalog(),
-        v -> showVoiceSettings()
-    );
+    android.widget.HorizontalScrollView tabScroll =
+            new android.widget.HorizontalScrollView(this);
+    tabScroll.setHorizontalScrollBarEnabled(false);
+    tabScroll.addView(tabStrip);
+    container.addView(tabScroll);
 
-    addSectionHeader("🔔 ПОДПИСКИ И ДОНАТЫ");
+    sectionHost = new LinearLayout(this);
+    sectionHost.setOrientation(LinearLayout.VERTICAL);
+    container.addView(sectionHost);
 
-    addMenuRow(
-        "🔔\nВыбрать\nзвук подписки", 0xFFFFB900,
-        "🎬\nТест\nоверлея", 0xFF9B20FF,
-        v -> chooseFollowSound(),
-        v -> startOverlay()
-);
-
-addMenuRow(
-        "💖\nПроверить\nподписку", 0xFFFF1493,
-        "💰\nНазначить\nзвук доната", 0xFFFFB900,
-        v -> testFollowEvent(),
-        v -> chooseDonationAlertSound()
-);
-addMenuRow(
-        "🧪\nТест\nдоната 50 ₽", 0xFF00C853,
-        "💰\nОткрыть\nдонаты", 0xFFFF1493,
-        v -> testDonation(),
-        v -> openLink(DONATE_URL)
-);
-
-addMenuRow(
-        "🔑\nТокен\nDonationAlerts", 0xFF00D6B7,
-        "📋\nКак\nполучить", 0xFF087BFF,
-        v -> showDaTokenDialog(),
-        v -> showDaTokenHelp()
-);
-addSectionHeader("📊 ВИДЖЕТЫ ЭФИРА");
-
-addMenuRow(
-        "🎯\nЦель\nсбора", 0xFFFF1493,
-        "❤️\nЛайки\nзрителей", 0xFF00C8FF,
-        v -> showGoalSettings(),
-        v -> showLikesSettings()
-);
-
-addMenuRow(
-        "🏆\nТоп\nподарков", 0xFFFFB900,
-        "🖐\nДвигать\nвиджеты", 0xFF00C853,
-        v -> showTopGiftSettings(),
-        v -> toggleWidgetEdit()
-);
-
-addMenuRow(
-        "🧪\nТест\nвиджетов", 0xFF9B20FF,
-        "📐\nСброс\nположения", 0xFF087BFF,
-        v -> testWidgets(),
-        v -> resetWidgetPosition()
-);
-
-addMenuRow(
-        "📊\nВиджеты\nвкл/выкл", 0xFF00C853,
-        "🧹\nСбросить\nстатистику", 0xFFFF1764,
-        v -> toggleWidgets(),
-        v -> resetWidgetStats()
-);
-
-addSectionHeader("📚 ЗВУКИ И МЕДИА");
-
-addMenuRow(
-        "🔊\nБиблиотека\nзвуков", 0xFF00C8FF,
-        "🎵\nМои\nаудиофайлы", 0xFF00C853,
-        v -> showSoundLibrary(),
-        v -> showSoundLibrary()
-);
-
-addMenuRow(
-        "📥\nИмпорт\nпапки звуков", 0xFF00D6B7,
-        "🎞️\nИмпорт\nпапки GIF", 0xFFFFB900,
-        v -> chooseSoundsFolder(),
-        v -> chooseMediaFolder()
-);
-
-addMenuRow(
-        "🔄\nОбновить\nиз LGS", 0xFF00C853,
-        "🎯\nРазложить\nпо названиям", 0xFFFFB900,
-        v -> autoImportFromPhoneFolder(),
-        v -> distributeSoundsByNames()
-);
-
-addMenuRow(
-        "🖼️\nИконки\nподарков", 0xFFFF1493,
-        "🎁\nВсе\nподарки", 0xFF087BFF,
-        v -> chooseGiftIconsFolder(),
-        v -> showGiftCatalog()
-);
-    
-    addMenuRow(
-        "📚\nМоя\nмедиатека", 0xFF00C853,
-        "📁\nЗагрузить\nмедиафайлы", 0xFF008CFF,
-        v -> showMediaLibrary(),
-        v -> {
-            new AlertDialog.Builder(this)
-                    .setTitle(MainActivity.this.getString(R.string.s_zagruzka_media))
-                    .setItems(
-                            new String[]{
-                                    "📁 Загрузить папку",
-                                    "📄 Загрузить файлы"
-                            },
-                            (dialog, which) -> {
-                                if (which == 0) {
-                                    chooseMediaFolder();
-                                } else {
-                                    chooseMediaFiles();
-                                }
-                            })
-                    .show();
-        }
-    );
-
-    addSectionHeader("🏦 СБЕРБАНК");
-
-    addMenuRow(
-        "🏦\nДонаты\nсо Сбера", 0xFF00C853,
-        "🧪\nТест\nСбера", 0xFF00C8FF,
-        v -> showSberSettings(),
-        v -> testSberDonation()
-    );
-
-    addMenuRow(
-        "📸\nДонатер\nдня", 0xFFFF1493,
-        "🎬\nСторис\nдля TikTok", 0xFF00D6B7,
-        v -> showDonorDay(),
-        v -> showStoryKit()
-    );
-
-    addSectionHeader("🩺 ПОМОЩЬ");
-
-    addMenuRow(
-        "⚠️\nОшибки\nприложения", 0xFFFF1764,
-        "🩺\nДиагностика\nсоединения", 0xFF087BFF,
-        v -> showCrashLog(),
-        v -> showConnectionDiagnostics()
-    );
-
-    addMenuRow(
-        "📜\nЛог\nсобытий", 0xFF00C853,
-        "📤\nЭкспорт\nCSV", 0xFF00D6B7,
-        v -> showEventLog(),
-        v -> exportEventLog(true)
-    );
-
-    addMenuRow(
-        "📊\nОтчёт\nоб эфире", 0xFF7928FF,
-        "📋\nСкопировать\nотчёт", 0xFF00D6B7,
-        v -> showStreamReport(),
-        v -> copyStreamReport()
-    );
-
-    addSectionHeader("🎥 ЭФИР");
-
-    addMenuRow(
-        "🎵\nПодключение\nTikTok LIVE", 0xFF087BFF,
-        "💰\nОткрыть\nдонаты", 0xFF00D6B7,       
-v -> {
-    message(MainActivity.this.getString(R.string.s_nazhatie_na_knopku_tiktok_live));
-    showTikTokAccounts();
-},
-        v -> openLink(DONATE_URL)
-    );
-
-    addSectionHeader("🛠 УСЛУГИ");
-
-    addMenuRow(
-        "🤖\nИИ-фото —\n50 ₽", 0xFFFF1493,
-        "⭐\nОценка аккаунта —\n50 ₽", 0xFF7B20FF,
-        v -> createOrder("ИИ-фото", 50),
-        v -> createOrder("Оценка аккаунта", 50)
-    );
-
-    addMenuRow(
-        "📢\nРеклама —\n100 ₽", 0xFF087BFF,
-        "💬\nДругая\nуслуга", 0xFFFF1764,
-        v -> createOrder("Реклама", 100),
-        v -> createOrder("Другая услуга", 0)
-    );
-
-    addSectionHeader("📊 УЧЁТ");
-
-    addMenuRow(
-        "🛍️\nИстория\nзаказов", 0xFF087BFF,
-        "📊\nСтатистика", 0xFF7928FF,
-        v -> showHistory(),
-        v -> showStats()
-    );
-
-    addMenuRow(
-        "🎁\nЗаписать\nподарок", 0xFF00C853,
-        "🪙\nЗаписать\nдонат", 0xFFFF1764,
-        v -> addDonation("gift"),
-        v -> addDonation("donation")
-    );
-
-    addMenuRow(
-        "🔄\nСбросить\nстатистику", 0xFF3949AB,
-        "✨\nLiveGiftStudio\nPRO", 0xFF008CFF,
-        v -> resetStats(),
-        v -> showStats()
-    );
-    addSectionHeader("⚙️ НАСТРОЙКИ");
-
-    addMenuRow(
-        "🎞️\nНастроить\nанимации",
-        0xFF9B20FF,
-        "▶️\nПроверить\nанимацию",
-        0xFF00C8FF,
-        v -> showAnimationSettings(),
-        v -> testSavedAnimation()
-);
-addMenuRow(
-        "⚙️\nНастройки\nоформления", 0xFF00C8B4,
-        "♻️\nСбросить\nоформление", 0xFF3949AB,
-        v -> showAppearanceSettings(),
-        v -> resetAppearance()
-);
- addMenuRow(
-        "🔐\nКлючи\nдоступа", 0xFF00D6B7,
-        "🩺\nСтатус\nключей", 0xFF087BFF,
-        v -> showServerKeysDialog(),
-        v -> showServerKeysStatus()
-);
- addMenuRow(
-        "💱\nКурс\nвалют", 0xFFFFB900,
-        "🔄\nОбновить\nкурс", 0xFF00C853,
-        v -> showCurrencyDialog(),
-        v -> {
-            OverlayService.refreshCurrencyRates();
-            message("Запросил обновление курса — обновится в течение нескольких секунд");
-        }
-);
-
- addMenuRow(
-        "🚫\nФильтр\nслов", 0xFFFF1764,
-        "👥\nОзвучка\nкоманды", 0xFF00D6B7,
-        v -> showBadWordFilterDialog(),
-        v -> showTeamVoiceDialog()
-);
-    
     statsText = new TextView(this);
     statsText.setTextColor(Color.WHITE);
     statsText.setTextSize(16);
     statsText.setPadding(dp(12), dp(24), dp(12), dp(12));
     container.addView(statsText);
 
+    buildTabs();
+    renderSection(activeSection);
+
     updateStats();
 }
+    // Вкладки повторяют меню TikFinity. Две вкладки (Chatbot и
+    // Song Requests) появятся, когда будет отправка сообщений в чат
+    // и Spotify — сейчас показывать пустые экраны смысла нет.
+    private static final String[][] SECTIONS = {
+            {"live", "🔴 Live"},
+            {"alerts", "🔊 Sound Alerts"},
+            {"tts", "🗣 TTS"},
+            {"overlays", "🖼 Overlays"},
+            {"goals", "🎯 Goals"},
+            {"chatbot", "🤖 Chatbot"},
+            {"songs", "🎵 Songs"},
+            {"actions", "⚡ Actions"},
+            {"api", "🔌 API"},
+            {"settings", "⚙️ Настройки"}
+    };
+
+    private void buildTabs() {
+        tabStrip.removeAllViews();
+
+        for (String[] section : SECTIONS) {
+            TextView tab = new TextView(this);
+
+            tab.setText(section[1]);
+            tab.setTextSize(14);
+            tab.setTypeface(null, android.graphics.Typeface.BOLD);
+            tab.setGravity(Gravity.CENTER);
+            tab.setPadding(dp(14), dp(9), dp(14), dp(9));
+            tab.setTag(section[0]);
+
+            LinearLayout.LayoutParams params =
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT);
+
+            params.setMargins(0, 0, dp(8), 0);
+
+            tab.setOnClickListener(v ->
+                    renderSection(String.valueOf(v.getTag())));
+
+            tabStrip.addView(tab, params);
+        }
+
+        paintTabs();
+    }
+
+    private void paintTabs() {
+        if (tabStrip == null) {
+            return;
+        }
+
+        int accent = prefs.getInt("button_color", 0xFFFF1493);
+
+        for (int i = 0; i < tabStrip.getChildCount(); i++) {
+            TextView tab = (TextView) tabStrip.getChildAt(i);
+            boolean active = String.valueOf(tab.getTag())
+                    .equals(activeSection);
+
+            GradientDrawable background = new GradientDrawable();
+
+            if (active) {
+                background = new GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        new int[]{
+                                lighten(accent),
+                                accent,
+                                darken(accent)
+                        });
+
+                background.setStroke(dp(2), lighten(accent));
+                tab.setTextColor(Color.WHITE);
+            } else {
+                background.setColor(0xFF111A33);
+                background.setStroke(dp(1), 0xFF2A3763);
+                tab.setTextColor(0xFF9AA7D0);
+            }
+
+            background.setCornerRadius(dp(18));
+            tab.setBackground(background);
+        }
+    }
+
+    // Пояснение на вкладке, где функциональности пока нет:
+    // честнее, чем кнопка-заглушка, которая ничего не делает.
+    private void addInfoText(String text) {
+        TextView info = new TextView(this);
+
+        info.setText(text);
+        info.setTextSize(14);
+        info.setTextColor(0xFF9AA7D0);
+        info.setLineSpacing(dp(3), 1f);
+        info.setPadding(dp(8), dp(10), dp(8), dp(10));
+
+        container.addView(info);
+    }
+
+    private void renderSection(String key) {
+        if (sectionHost == null) {
+            return;
+        }
+
+        activeSection = key;
+
+        // Кнопки разделов пишутся в хост вкладки, а не в корень
+        // экрана: иначе при переключении вкладок они копились бы.
+        container = sectionHost;
+        sectionHost.removeAllViews();
+        menuRowIndex = 0;
+        rowLabelKeys.clear();
+        rowLabelNames.clear();
+
+        paintTabs();
+
+        if (key.equals("live")) {
+            addSectionHeader("🔴 ПОДКЛЮЧЕНИЕ");
+
+            addMenuRow(
+                    "🎵\nTikTok\nLIVE", 0xFF087BFF,
+                    "💰\nОткрыть\nдонаты", 0xFF00D6B7,
+                    v -> {
+                        message(MainActivity.this.getString(
+                                R.string.s_nazhatie_na_knopku_tiktok_live));
+                        showTikTokAccounts();
+                    },
+                    v -> openLink(DONATE_URL)
+            );
+
+            addSectionHeader("📈 ЭФИР");
+
+            addMenuRow(
+                    "📜\nЛог\nсобытий", 0xFF00C853,
+                    "📤\nЭкспорт\nCSV", 0xFF00D6B7,
+                    v -> showEventLog(),
+                    v -> exportEventLog(true)
+            );
+
+            addMenuRow(
+                    "📊\nОтчёт\nоб эфире", 0xFF7928FF,
+                    "📋\nСкопировать\nотчёт", 0xFF00D6B7,
+                    v -> showStreamReport(),
+                    v -> copyStreamReport()
+            );
+
+            addMenuRow(
+                    "🩺\nДиагностика\nсоединения", 0xFF087BFF,
+                    "⚠️\nОшибки\nприложения", 0xFFFF1764,
+                    v -> showConnectionDiagnostics(),
+                    v -> showCrashLog()
+            );
+
+            return;
+        }
+
+        if (key.equals("alerts")) {
+            addSectionHeader("🔊 ЗВУКОВЫЕ АЛЕРТЫ");
+
+            addMenuRow(
+                    "🎁\nПодарки\nи мои звуки", 0xFFFF1493,
+                    "💰\nНазначить\nзвук доната", 0xFFFFB900,
+                    v -> showGiftCatalog(),
+                    v -> chooseDonationAlertSound()
+            );
+
+            addMenuRow(
+                    "🔔\nВыбрать\nзвук подписки", 0xFFFFB900,
+                    "💖\nПроверить\nподписку", 0xFFFF1493,
+                    v -> chooseFollowSound(),
+                    v -> testFollowEvent()
+            );
+
+            addSectionHeader("📚 ЗВУКИ И МЕДИА");
+
+            addMenuRow(
+                    "🔊\nБиблиотека\nзвуков", 0xFF00C8FF,
+                    "🎵\nМои\nаудиофайлы", 0xFF00C853,
+                    v -> showSoundLibrary(),
+                    v -> showSoundLibrary()
+            );
+
+            addMenuRow(
+                    "📥\nИмпорт\nпапки звуков", 0xFF00D6B7,
+                    "🎞️\nИмпорт\nпапки GIF", 0xFFFFB900,
+                    v -> chooseSoundsFolder(),
+                    v -> chooseMediaFolder()
+            );
+
+            addMenuRow(
+                    "🔄\nОбновить\nиз LGS", 0xFF00C853,
+                    "🎯\nРазложить\nпо названиям", 0xFFFFB900,
+                    v -> autoImportFromPhoneFolder(),
+                    v -> distributeSoundsByNames()
+            );
+
+            addMenuRow(
+                    "🖼️\nИконки\nподарков", 0xFFFF1493,
+                    "🎁\nВсе\nподарки", 0xFF087BFF,
+                    v -> chooseGiftIconsFolder(),
+                    v -> showGiftCatalog()
+            );
+
+            addMenuRow(
+                    "📚\nМоя\nмедиатека", 0xFF00C853,
+                    "📁\nЗагрузить\nмедиафайлы", 0xFF008CFF,
+                    v -> showMediaLibrary(),
+                    v -> {
+                        new AlertDialog.Builder(this)
+                                .setTitle(MainActivity.this.getString(
+                                        R.string.s_zagruzka_media))
+                                .setItems(
+                                        new String[]{
+                                                "📁 Загрузить папку",
+                                                "📄 Загрузить файлы"
+                                        },
+                                        (dialog, which) -> {
+                                            if (which == 0) {
+                                                chooseMediaFolder();
+                                            } else {
+                                                chooseMediaFiles();
+                                            }
+                                        })
+                                .show();
+                    }
+            );
+
+            return;
+        }
+
+        if (key.equals("tts")) {
+            addSectionHeader("🗣 ОЗВУЧКА ЭФИРА");
+
+            addMenuRow(
+                    "🎙️\nНастроить\nголос и озвучку", 0xFF008CFF,
+                    "👥\nОзвучка\nкоманды", 0xFF00D6B7,
+                    v -> showVoiceSettings(),
+                    v -> showTeamVoiceDialog()
+            );
+
+            addMenuRow(
+                    "🚫\nФильтр\nслов", 0xFFFF1764,
+                    "💖\nТест\nподписки", 0xFFFF1493,
+                    v -> showBadWordFilterDialog(),
+                    v -> testFollowEvent()
+            );
+
+            return;
+        }
+
+        if (key.equals("overlays")) {
+            addSectionHeader("🖼 ОВЕРЛЕИ");
+
+            addMenuRow(
+                    "🎞️\nНастроить\nанимации", 0xFF9B20FF,
+                    "▶️\nПроверить\nанимацию", 0xFF00C8FF,
+                    v -> showAnimationSettings(),
+                    v -> testSavedAnimation()
+            );
+
+            addMenuRow(
+                    "⚙️\nНастройки\nоформления", 0xFF00C8B4,
+                    "♻️\nСбросить\nоформление", 0xFF3949AB,
+                    v -> showAppearanceSettings(),
+                    v -> resetAppearance()
+            );
+
+            addMenuRow(
+                    "🖐\nДвигать\nвиджеты", 0xFF00C853,
+                    "📊\nВиджеты\nвкл/выкл", 0xFF00C853,
+                    v -> toggleWidgetEdit(),
+                    v -> toggleWidgets()
+            );
+
+            addMenuRow(
+                    "🎬\nТест\nоверлея", 0xFF9B20FF,
+                    "🎁\nВсе\nподарки", 0xFF087BFF,
+                    v -> startOverlay(),
+                    v -> showGiftCatalog()
+            );
+
+            return;
+        }
+
+        if (key.equals("goals")) {
+            addSectionHeader("🎯 ЦЕЛИ И ТОП");
+
+            addMenuRow(
+                    "🎯\nЦель\nсбора", 0xFFFF1493,
+                    "❤️\nЛайки\nзрителей", 0xFF00C8FF,
+                    v -> showGoalSettings(),
+                    v -> showLikesSettings()
+            );
+
+            addMenuRow(
+                    "🏆\nТоп\nподарков", 0xFFFFB900,
+                    "🧹\nСбросить\nстатистику", 0xFFFF1764,
+                    v -> showTopGiftSettings(),
+                    v -> resetWidgetStats()
+            );
+
+            addMenuRow(
+                    "🧪\nТест\nвиджетов", 0xFF9B20FF,
+                    "📐\nСброс\nположения", 0xFF087BFF,
+                    v -> testWidgets(),
+                    v -> resetWidgetPosition()
+            );
+
+            return;
+        }
+
+        if (key.equals("chatbot")) {
+            addSectionHeader("🤖 ЧАТ-БОТ");
+
+            addInfoText("Автоответы появятся, когда сервер научится "
+                    + "отправлять сообщения в чат TikTok: сейчас "
+                    + "приложение умеет только читать чат и озвучивать "
+                    + "его во вкладке TTS.");
+
+            return;
+        }
+
+        if (key.equals("songs")) {
+            addSectionHeader("🎵 ЗАКАЗЫ ТРЕКОВ");
+
+            addInfoText("Заказы через Spotify требуют OAuth-подключения "
+                    + "к аккаунту стримера и управления очередью "
+                    + "воспроизведения. Это следующий шаг после моста "
+                    + "в OBS.");
+
+            return;
+        }
+
+        if (key.equals("actions")) {
+            addSectionHeader("⚡ ЭКШЕНЫ");
+
+            addMenuRow(
+                    "🔌\nВебхуки\nна сервисы", 0xFF00C8FF,
+                    "🧪\nТест\nвебхука", 0xFF9B20FF,
+                    v -> showWebhookSettings(),
+                    v -> testWebhook()
+            );
+
+            addSectionHeader("🧪 ПРОВЕРКА");
+
+            addMenuRow(
+                    "🎁\nЗаписать\nподарок", 0xFF00C853,
+                    "🪙\nЗаписать\nдонат", 0xFFFF1764,
+                    v -> addDonation("gift"),
+                    v -> addDonation("donation")
+            );
+
+            addMenuRow(
+                    "💖\nПроверить\nподписку", 0xFFFF1493,
+                    "💰\nТест\nдоната 50 ₽", 0xFF00C853,
+                    v -> testFollowEvent(),
+                    v -> testDonation()
+            );
+
+            addMenuRow(
+                    "▶️\nТест\nоверлея", 0xFF9B20FF,
+                    "🧪\nТест\nвиджетов", 0xFF00C8FF,
+                    v -> startOverlay(),
+                    v -> testWidgets()
+            );
+
+            return;
+        }
+
+        if (key.equals("api")) {
+            addSectionHeader("🔌 ДОСТУП И КЛЮЧИ");
+
+            addMenuRow(
+                    "🔐\nКлючи\nдоступа", 0xFF00D6B7,
+                    "🩺\nСтатус\nключей", 0xFF087BFF,
+                    v -> showServerKeysDialog(),
+                    v -> showServerKeysStatus()
+            );
+
+            addMenuRow(
+                    "💱\nКурс\nвалют", 0xFFFFB900,
+                    "🔄\nОбновить\nкурс", 0xFF00C853,
+                    v -> showCurrencyDialog(),
+                    v -> {
+                        OverlayService.refreshCurrencyRates();
+                        message("Запросил обновление курса — "
+                                + "обновится в течение нескольких секунд");
+                    }
+            );
+
+            addMenuRow(
+                    "🩺\nДиагностика\nсоединения", 0xFF087BFF,
+                    "⚠️\nОшибки\nприложения", 0xFFFF1764,
+                    v -> showConnectionDiagnostics(),
+                    v -> showCrashLog()
+            );
+
+            return;
+        }
+
+        addSectionHeader("🏦 ДОНАТЫ");
+
+        addMenuRow(
+                "🏦\nДонаты\nсо Сбера", 0xFF00C853,
+                "🧪\nТест\nСбера", 0xFF00C8FF,
+                v -> showSberSettings(),
+                v -> testSberDonation()
+        );
+
+        addMenuRow(
+                "📸\nДонатер\nдня", 0xFFFF1493,
+                "🎬\nСторис\nдля TikTok", 0xFF00D6B7,
+                v -> showDonorDay(),
+                v -> showStoryKit()
+        );
+
+        addMenuRow(
+                "🔑\nТокен\nDonationAlerts", 0xFF00D6B7,
+                "📋\nКак\nполучить", 0xFF087BFF,
+                v -> showDaTokenDialog(),
+                v -> showDaTokenHelp()
+        );
+
+        addSectionHeader("💼 УЧЁТ И УСЛУГИ");
+
+        addMenuRow(
+                "🛍️\nИстория\nзаказов", 0xFF087BFF,
+                "📊\nСтатистика", 0xFF7928FF,
+                v -> showHistory(),
+                v -> showStats()
+        );
+
+        addMenuRow(
+                "🤖\nИИ-фото —\n50 ₽", 0xFFFF1493,
+                "⭐\nОценка аккаунта —\n50 ₽", 0xFF7B20FF,
+                v -> createOrder("ИИ-фото", 50),
+                v -> createOrder("Оценка аккаунта", 50)
+        );
+
+        addMenuRow(
+                "📢\nРеклама —\n100 ₽", 0xFF087BFF,
+                "💬\nДругая\nуслуга", 0xFFFF1764,
+                v -> createOrder("Реклама", 100),
+                v -> createOrder("Другая услуга", 0)
+        );
+
+        addMenuRow(
+                "🔄\nСбросить\nстатистику", 0xFF3949AB,
+                "✨\nLiveGiftStudio\nPRO", 0xFF008CFF,
+                v -> resetStats(),
+                v -> showStats()
+        );
+    }
    private void showAnimationSettings() {
     String[] options = {
             "🔔 Анимация нового подписчика",
@@ -1278,38 +1536,18 @@ private void chooseAppFontSize() {
 }
 
 private void editButtonLabel() {
-    // Порядок строго совпадает с порядком addMenuRow в buildInterface:
-    // индекс = custom_label_N у кнопки.
-    String[] buttons = {
-            "Подарки и мои звуки",
-            "Настроить голос и озвучку",
-            "Выбрать звук подписки",
-            "Тест оверлея",
-            "Проверить подписку",
-            "Назначить звук доната",
-            "Тест доната 50 ₽",
-            "Открыть донаты",
-            "Библиотека звуков",
-            "Мои аудиофайлы",
-            "Моя медиатека",
-            "Загрузить медиафайлы",
-            "Подключение TikTok LIVE",
-            "Открыть донаты",
-            "ИИ-фото",
-            "Оценка аккаунта",
-            "Реклама",
-            "Другая услуга",
-            "История заказов",
-            "Статистика",
-            "Записать подарок",
-            "Записать донат",
-            "Сбросить статистику",
-            "LiveGiftStudio PRO",
-            "Настроить анимации",
-            "Проверить анимацию",
-            "Настройки оформления",
-            "Сбросить оформление"
-    };
+    // Показываем только кнопки открытой вкладки: подписи хранятся
+    // отдельно для каждого раздела, поэтому индекс один на экран.
+    if (rowLabelKeys.isEmpty()) {
+        message("В этом разделе пока нечего переименовывать");
+        return;
+    }
+
+    String[] buttons = new String[rowLabelNames.size()];
+
+    for (int i = 0; i < buttons.length; i++) {
+        buttons[i] = rowLabelNames.get(i).replace("\n", " ");
+    }
 
     new AlertDialog.Builder(this)
             .setTitle(MainActivity.this.getString(R.string.s_kakuyu_knopku_izmenit))
@@ -1318,6 +1556,8 @@ private void editButtonLabel() {
                 input.setHint(MainActivity.this.getString(R.string.s_novyy_tekst_ili_emodzi));
                 input.setSingleLine(false);
 
+                String key = rowLabelKeys.get(which);
+
                 new AlertDialog.Builder(this)
                         .setTitle(MainActivity.this.getString(R.string.s_novaya_nadpis))
                         .setView(input)
@@ -1325,7 +1565,7 @@ private void editButtonLabel() {
                             String value = input.getText().toString().trim();
                             if (!value.isEmpty()) {
                                 prefs.edit()
-        .putString("custom_label_" + which, value)
+        .putString(key, value)
         .apply();
 
 buildInterface();
@@ -1347,9 +1587,11 @@ private void resetAppearance() {
     editor.remove("button_radius");
     editor.remove("app_font_size");
 
-    // Кнопок в меню 28 (14 строк по 2), а не 18.
-    for (int i = 0; i < 28; i++) {
-        editor.remove("custom_label_" + i);
+    // Подписи кнопок теперь хранятся отдельно для каждой вкладки.
+    for (String[] section : SECTIONS) {
+        for (int i = 0; i < 28; i++) {
+            editor.remove("custom_label_" + section[0] + "_" + i);
+        }
     }
 
     editor.apply();
@@ -1530,9 +1772,20 @@ private void addMenuRow(
 
     int rowIndex = menuRowIndex++;
 
+    // Ключ подписи включает вкладку: иначе переименование кнопки
+    // в одном разделе меняло бы кнопку с тем же номером в другом.
+    String leftKey = "custom_label_" + activeSection
+            + "_" + (rowIndex * 2);
+    String rightKey = "custom_label_" + activeSection
+            + "_" + (rowIndex * 2 + 1);
+
+    rowLabelKeys.add(leftKey);
+    rowLabelNames.add(leftText);
+    rowLabelKeys.add(rightKey);
+    rowLabelNames.add(rightText);
+
     row.addView(createNeonButton(
-            leftText, leftColor, leftAction,
-            "custom_label_" + (rowIndex * 2)),
+            leftText, leftColor, leftAction, leftKey),
             new LinearLayout.LayoutParams(
                     0, dp(112), 1f));
 
@@ -1541,8 +1794,7 @@ private void addMenuRow(
             new LinearLayout.LayoutParams(dp(10), 1));
 
     row.addView(createNeonButton(
-            rightText, rightColor, rightAction,
-            "custom_label_" + (rowIndex * 2 + 1)),
+            rightText, rightColor, rightAction, rightKey),
             new LinearLayout.LayoutParams(
                     0, dp(112), 1f));
 }
@@ -2048,6 +2300,12 @@ private void deleteLibrarySound(String category, int index) {
             int imageId = getResources().getIdentifier(
                     "gift_" + key, "drawable", getPackageName());
 
+            // Для «Коронки» отдельной иконки нет — берём иконку короны.
+            if (imageId == 0 && "little_crown".equals(key)) {
+                imageId = getResources().getIdentifier(
+                        "gift_crown", "drawable", getPackageName());
+            }
+
             if (imageId == 0) {
                 imageId = getResources().getIdentifier(
                         "gift_default", "drawable", getPackageName());
@@ -2071,14 +2329,40 @@ private void deleteLibrarySound(String category, int index) {
         title.setMaxLines(2);
         card.addView(title);
 
+        String currentSpec = prefs.getString("gift_sound_" + key, null);
+
         TextView sound = new TextView(this);
-        sound.setText(soundSpecLabel(
-                prefs.getString("gift_sound_" + key, null)));
+        sound.setText(soundSpecLabel(currentSpec));
         sound.setTextSize(11);
         sound.setTextColor(0xFF8FE3FF);
         sound.setGravity(Gravity.CENTER);
         sound.setPadding(0, dp(6), 0, 0);
+        sound.setMaxLines(2);
         card.addView(sound);
+
+        // Кнопка прослушивания прямо на карточке: играет тот же звук,
+        // который зазвучит в эфире (свой файл, встроенный или стандартный
+        // именно для этого подарка).
+        TextView play = new TextView(this);
+        play.setText("▶ Прослушать");
+        play.setTextSize(11);
+        play.setTextColor(0xFF7CFFB2);
+        play.setGravity(Gravity.CENTER);
+        play.setPadding(dp(8), dp(5), dp(8), dp(5));
+
+        GradientDrawable playBackground = new GradientDrawable();
+        playBackground.setColor(0xFF10261C);
+        playBackground.setCornerRadius(dp(10));
+        playBackground.setStroke(dp(1), 0xFF2C6B4A);
+        play.setBackground(playBackground);
+
+        LinearLayout.LayoutParams playParams =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+        playParams.topMargin = dp(6);
+        play.setOnClickListener(v -> previewGiftSound(key, name));
+        card.addView(play, playParams);
 
         // Клик закрывает каталог: после выбора звука он откроется
         // заново, уже с новой подписью на карточке.
@@ -2092,11 +2376,11 @@ private void deleteLibrarySound(String category, int index) {
 
     private String soundSpecLabel(String spec) {
         if (spec == null || spec.trim().isEmpty()) {
-            return "🔊 стандартный";
+            return "🔊 Стандартный звук";
         }
 
         if ("none".equals(spec)) {
-            return "🔇 без звука";
+            return "🔇 Без звука";
         }
 
         if (spec.startsWith("raw:")) {
@@ -2108,10 +2392,90 @@ private void deleteLibrarySound(String category, int index) {
                 }
             }
 
-            return "🔥 звук";
+            for (int i = 0; i < TIKFINITY_SFX.length; i++) {
+                if (TIKFINITY_SFX[i].equals(id)) {
+                    return TIKFINITY_SFX_NAMES[i];
+                }
+            }
+
+            return "🔥 Встроенный звук";
         }
 
-        return "🎵 свой файл";
+        String fileName = soundFileName(spec);
+
+        return fileName.isEmpty()
+                ? "🎵 Свой файл"
+                : "🎵 " + fileName;
+    }
+
+    // Короткое имя файла для подписи на карточке: «track.mp3» → «track».
+    private String soundFileName(String spec) {
+        if (soundNameCache.containsKey(spec)) {
+            return soundNameCache.get(spec);
+        }
+
+        String name = "";
+
+        try {
+            Uri uri = Uri.parse(spec);
+
+            if ("content".equals(uri.getScheme())) {
+                try (android.database.Cursor cursor =
+                             getContentResolver().query(
+                                     uri,
+                                     new String[]{
+                                             android.provider.OpenableColumns
+                                                     .DISPLAY_NAME
+                                     },
+                                     null, null, null)) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        name = cursor.getString(0);
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+
+            if (name == null) name = "";
+
+            if (name.trim().isEmpty()) {
+                String segment = uri.getLastPathSegment();
+
+                if (segment != null) {
+                    int slash = segment.lastIndexOf('/');
+                    if (slash >= 0) segment = segment.substring(slash + 1);
+
+                    int colon = segment.lastIndexOf(':');
+                    if (colon >= 0) segment = segment.substring(colon + 1);
+
+                    name = Uri.decode(segment);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        if (name == null) name = "";
+
+        name = name.replaceAll("\\.[A-Za-z0-9]{2,4}$", "").trim();
+
+        if (name.length() > 24) {
+            name = name.substring(0, 23) + "…";
+        }
+
+        soundNameCache.put(spec, name);
+
+        return name;
+    }
+
+    private void previewGiftSound(String giftKey, String giftName) {
+        String spec = prefs.getString("gift_sound_" + giftKey, null);
+
+        if ("none".equals(spec)) {
+            stopSfxPreview();
+            message("🔇 Для «" + giftName + "» звук выключен");
+            return;
+        }
+
+        previewSoundSpec(spec, giftKey);
     }
 
     private void showGiftSoundPicker(String giftKey, String giftName) {
@@ -2156,6 +2520,31 @@ private void deleteLibrarySound(String category, int index) {
                     current, giftKey, dialog);
         }
 
+        addSoundHeader(list, "🎵 Звуки TikFinity");
+
+        for (int i = 0; i < TIKFINITY_SFX.length; i++) {
+            addSoundRow(list, TIKFINITY_SFX_NAMES[i],
+                    "raw:" + TIKFINITY_SFX[i],
+                    current, giftKey, dialog);
+        }
+
+        TextView online = new TextView(this);
+        online.setText("🌐 Найти любой звук (TikFinity / MyInstants)");
+        online.setTextColor(0xFFFFD166);
+        online.setTextSize(15);
+        online.setPadding(dp(10), dp(12), dp(10), dp(12));
+
+        GradientDrawable onlineBackground = new GradientDrawable();
+        onlineBackground.setColor(0xFF2A1E0A);
+        onlineBackground.setCornerRadius(dp(10));
+        onlineBackground.setStroke(dp(1), 0xFF6B4A12);
+        online.setBackground(onlineBackground);
+        online.setOnClickListener(v -> {
+            dialog.dismiss();
+            showTikfinitySearch(giftKey, giftName);
+        });
+        list.addView(online);
+
         final int libraryCount = countLibrarySounds();
 
         addSoundHeader(list, libraryCount > 0
@@ -2188,6 +2577,246 @@ private void deleteLibrarySound(String category, int index) {
         list.addView(browse);
 
         dialog.show();
+    }
+
+    // Поиск и скачивание звуков из каталога TikFinity (MyInstants).
+    private void showTikfinitySearch(String giftKey, String giftName) {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(12), dp(8), dp(12), dp(4));
+
+        EditText query = new EditText(this);
+        query.setHint("Поиск: fart, vine, bruh, смех…");
+        query.setSingleLine(true);
+        layout.addView(query);
+
+        Button find = new Button(this);
+        find.setText("🔍 Найти");
+        layout.addView(find);
+
+        TextView status = new TextView(this);
+        status.setTextColor(0xFFB4C6E7);
+        status.setTextSize(13);
+        status.setPadding(0, dp(4), 0, dp(4));
+        layout.addView(status);
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list);
+        layout.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(430)));
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("🎵 Звуки TikFinity")
+                .setView(layout)
+                .setNegativeButton(MainActivity.this.getString(R.string.s_zakryt), null)
+                .create();
+
+        find.setOnClickListener(v -> loadTikfinitySounds(
+                query.getText().toString(), list, status,
+                giftKey, giftName, dialog));
+
+        dialog.show();
+        loadTikfinitySounds("", list, status, giftKey, giftName, dialog);
+    }
+
+    private void loadTikfinitySounds(
+            String query,
+            LinearLayout list,
+            TextView status,
+            String giftKey,
+            String giftName,
+            AlertDialog dialog) {
+        status.setText("⏳ Загрузка каталога…");
+        list.removeAllViews();
+
+        new Thread(() -> {
+            ArrayList<String[]> items = new ArrayList<>();
+            String error = null;
+
+            try {
+                String q = query == null ? "" : query.trim();
+                String url = q.isEmpty()
+                        ? "https://www.myinstants.com/en/index/us/"
+                        : "https://www.myinstants.com/en/search/?name="
+                                + Uri.encode(q);
+
+                okhttp3.Request request = new okhttp3.Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13)")
+                        .build();
+
+                try (okhttp3.Response response =
+                             httpClient.newCall(request).execute()) {
+                    if (response.isSuccessful() && response.body() != null) {
+                        items.addAll(parseMyInstants(response.body().string()));
+                    } else {
+                        error = "Сервер ответил " + response.code();
+                    }
+                }
+            } catch (Exception e) {
+                error = "Нет связи с MyInstants: " + e.getMessage();
+            }
+
+            final ArrayList<String[]> found = items;
+            final String failure = error;
+
+            runOnUiThread(() -> {
+                list.removeAllViews();
+
+                if (failure != null && found.isEmpty()) {
+                    status.setText("❌ " + failure);
+                    return;
+                }
+
+                if (found.isEmpty()) {
+                    status.setText("Ничего не нашлось. Попробуй другой запрос.");
+                    return;
+                }
+
+                status.setText("Найдено: " + found.size()
+                        + ". Нажми на звук, чтобы скачать и назначить.");
+
+                int limit = Math.min(found.size(), 60);
+
+                for (int i = 0; i < limit; i++) {
+                    final String name = found.get(i)[0];
+                    final String soundUrl = found.get(i)[1];
+
+                    TextView row = new TextView(this);
+                    row.setText("🎵 " + name);
+                    row.setTextColor(Color.WHITE);
+                    row.setTextSize(15);
+                    row.setPadding(dp(8), dp(11), dp(8), dp(11));
+                    row.setOnClickListener(v -> downloadTikfinitySound(
+                            soundUrl, name, giftKey, giftName, status, dialog));
+                    list.addView(row);
+                }
+            });
+        }).start();
+    }
+
+    private ArrayList<String[]> parseMyInstants(String html) {
+        ArrayList<String[]> out = new ArrayList<>();
+
+        if (html == null) return out;
+
+        String[] blocks = html.split("<div class=\"instant\"");
+
+        for (int i = 1; i < blocks.length; i++) {
+            String block = blocks[i];
+
+            int p = block.indexOf("play('");
+            if (p < 0) continue;
+
+            int urlStart = p + 6;
+            int urlEnd = block.indexOf('\'', urlStart);
+            if (urlEnd <= urlStart) continue;
+
+            String soundUrl = block.substring(urlStart, urlEnd);
+
+            if (soundUrl.startsWith("/")) {
+                soundUrl = "https://www.myinstants.com" + soundUrl;
+            }
+
+            if (!soundUrl.startsWith("http")) continue;
+
+            String name = "Звук";
+            int link = block.indexOf("instant-link");
+            if (link >= 0) {
+                int open = block.indexOf('>', link);
+                int close = open >= 0 ? block.indexOf("</a>", open) : -1;
+                if (open >= 0 && close > open) {
+                    name = android.text.Html.fromHtml(
+                            block.substring(open + 1, close))
+                            .toString().trim();
+                }
+            }
+
+            if (name.isEmpty()) name = "Звук";
+            out.add(new String[]{name, soundUrl});
+        }
+
+        return out;
+    }
+
+    private void downloadTikfinitySound(
+            String soundUrl,
+            String name,
+            String giftKey,
+            String giftName,
+            TextView status,
+            AlertDialog dialog) {
+        status.setText("⬇️ Скачиваю: " + name);
+
+        new Thread(() -> {
+            try {
+                okhttp3.Request request = new okhttp3.Request.Builder()
+                        .url(soundUrl)
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13)")
+                        .build();
+
+                byte[] data;
+
+                try (okhttp3.Response response =
+                             httpClient.newCall(request).execute()) {
+                    if (!response.isSuccessful() || response.body() == null) {
+                        throw new IOException("HTTP " + response.code());
+                    }
+                    data = response.body().bytes();
+                }
+
+                if (data.length == 0) {
+                    throw new IOException("Пустой файл");
+                }
+
+                File dir = new File(getFilesDir(), "tf_online");
+                if (!dir.exists()) dir.mkdirs();
+
+                String fileName = soundUrl.substring(
+                        soundUrl.lastIndexOf('/') + 1)
+                        .replaceAll("[^A-Za-z0-9._-]", "_");
+
+                if (fileName.isEmpty()) fileName = "sound.mp3";
+                if (!fileName.toLowerCase(Locale.ROOT).endsWith(".mp3")) {
+                    fileName = fileName + ".mp3";
+                }
+
+                File file = new File(dir, fileName);
+
+                try (FileOutputStream out = new FileOutputStream(file)) {
+                    out.write(data);
+                }
+
+                String spec = Uri.fromFile(file).toString();
+
+                JSONArray library = getLibrarySounds("memes");
+                JSONObject item = new JSONObject();
+                item.put("name", "TikFinity · " + name);
+                item.put("uri", spec);
+                library.put(item);
+
+                prefs.edit()
+                        .putString(LIBRARY_MEMES, library.toString())
+                        .putString("gift_sound_" + giftKey, spec)
+                        .apply();
+
+                soundNameCache.remove(spec);
+
+                runOnUiThread(() -> {
+                    message("🎵 Звук назначен: " + name);
+                    previewSoundSpec(spec, giftKey);
+                    if (dialog != null && dialog.isShowing()) {
+                        dialog.dismiss();
+                    }
+                    showGiftCatalog();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> status.setText(
+                        "❌ Не скачалось: " + e.getMessage()));
+            }
+        }).start();
     }
 
     private void showLibrarySoundSearch(String giftKey, String giftName) {
@@ -2305,7 +2934,7 @@ private void deleteLibrarySound(String category, int index) {
                     .putString("gift_sound_" + giftKey, spec)
                     .apply();
 
-            previewSoundSpec(spec);
+            previewSoundSpec(spec, giftKey);
             dialog.dismiss();
             showGiftCatalog();
         });
@@ -2357,7 +2986,7 @@ private void deleteLibrarySound(String category, int index) {
                         .apply();
             }
 
-            previewSoundSpec(spec);
+            previewSoundSpec(spec, giftKey);
 
             dialog.dismiss();
             showGiftCatalog();
@@ -2366,23 +2995,28 @@ private void deleteLibrarySound(String category, int index) {
         list.addView(row);
     }
 
-    private void previewSoundSpec(String spec) {
+    private void previewSoundSpec(String spec, String giftKey) {
         stopSfxPreview();
 
         if ("none".equals(spec)) {
             return;
         }
 
-        String resourceName = spec == null
-                ? "gift_default"
-                : (spec.startsWith("raw:")
-                        ? spec.substring(4)
-                        : null);
+        boolean standard = spec == null || spec.trim().isEmpty();
 
         try {
-            if (resourceName != null) {
-                int resourceId = getResources().getIdentifier(
-                        resourceName, "raw", getPackageName());
+            if (standard || spec.startsWith("raw:")) {
+                int resourceId;
+
+                if (standard) {
+                    // Стандартный звук — тот же встроенный, что сыграет
+                    // в эфире для этого подарка (а не общий gift_default).
+                    resourceId = GiftSound.builtInSoundResource(
+                            giftKey == null ? "" : giftKey);
+                } else {
+                    resourceId = getResources().getIdentifier(
+                            spec.substring(4), "raw", getPackageName());
+                }
 
                 if (resourceId == 0) {
                     return;
@@ -2954,6 +3588,9 @@ if (requestCode == PICK_DONATION_SOUND) {
                 .apply();
 
         message("Звук назначен: " + selectedGiftName);
+        soundNameCache.remove(uri.toString());
+        previewSoundSpec(uri.toString(), selectedGiftKey);
+        showGiftCatalog();
     }
 
     private void previewSavedSound() {
@@ -4070,6 +4707,191 @@ if (requestCode == PICK_DONATION_SOUND) {
                 + " (" + switchSource + ")\nЗаказы: "
                 + keyHint(ordersKey())
                 + " (" + ordersSource + ")");
+    }
+
+    // Экшены наружу: события эфира уходят POST-запросом в любой
+    // сервис (n8n, Make, OBS-мост на ПК, свой бот). Это замена
+    // «Actions» из TikFinity без привязки к Windows.
+    private void showWebhookSettings() {
+        String savedUrl = prefs.getString("webhook_url", "");
+        String savedSecret = prefs.getString("webhook_secret", "");
+        String savedEvents = prefs.getString("webhook_events", "");
+
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        CheckBox enabled = new CheckBox(this);
+        enabled.setText("Включить вебхуки");
+        enabled.setTextColor(Color.WHITE);
+        enabled.setChecked(
+                prefs.getBoolean("webhook_enabled", false));
+        layout.addView(enabled);
+
+        TextView hint = new TextView(this);
+        hint.setText("Каждое событие эфира уходит POST-запросом "
+                + "в ваш сервис: n8n, Make, OBS-мост или свой бот.");
+        hint.setTextSize(12);
+        hint.setTextColor(0xFF9AA7D0);
+        hint.setPadding(0, dp(4), 0, dp(6));
+        layout.addView(hint);
+
+        EditText url = new EditText(this);
+        url.setHint("https://ваш-сервис/webhook");
+        url.setText(savedUrl);
+        url.setTextSize(13);
+        url.setSingleLine(true);
+        layout.addView(url);
+
+        EditText secret = new EditText(this);
+        secret.setHint("Секрет (необязательно), уйдёт в заголовке");
+        secret.setText(savedSecret);
+        secret.setTextSize(13);
+        secret.setSingleLine(true);
+        layout.addView(secret);
+
+        TextView eventsTitle = new TextView(this);
+        eventsTitle.setText("Какие события отправлять");
+        eventsTitle.setTextColor(0xFF7C8BB8);
+        eventsTitle.setTextSize(12);
+        eventsTitle.setPadding(0, dp(8), 0, dp(2));
+        layout.addView(eventsTitle);
+
+        String[] keys = {
+                "gift", "follow", "donation", "chat", "like"
+        };
+        String[] labels = {
+                "🎁 Подарки", "💖 Подписки", "💰 Донаты",
+                "💬 Чат", "❤️ Лайки"
+        };
+
+        CheckBox[] boxes = new CheckBox[keys.length];
+
+        for (int i = 0; i < keys.length; i++) {
+            boxes[i] = new CheckBox(this);
+            boxes[i].setText(labels[i]);
+            boxes[i].setTextColor(Color.WHITE);
+
+            // Пустой список = отправляем всё, так проще не потерять
+            // событие при первом запуске.
+            boxes[i].setChecked(savedEvents.isEmpty()
+                    || savedEvents.contains(keys[i]));
+
+            layout.addView(boxes[i]);
+        }
+
+        Button save = new Button(this);
+        save.setText("Сохранить");
+        save.setOnClickListener(v -> {
+            StringBuilder picked = new StringBuilder();
+
+            for (int i = 0; i < keys.length; i++) {
+                if (!boxes[i].isChecked()) {
+                    continue;
+                }
+
+                if (picked.length() > 0) {
+                    picked.append(",");
+                }
+
+                picked.append(keys[i]);
+            }
+
+            prefs.edit()
+                    .putBoolean("webhook_enabled", enabled.isChecked())
+                    .putString("webhook_url",
+                            url.getText().toString().trim())
+                    .putString("webhook_secret",
+                            secret.getText().toString().trim())
+                    .putString("webhook_events", picked.toString())
+                    .apply();
+
+            message(picked.length() == 0
+                    ? "Сохранено. Список пуст — шлём все события."
+                    : "Сохранено: " + picked);
+        });
+        layout.addView(save);
+
+        Button test = new Button(this);
+        test.setText("Отправить тестовый запрос");
+        test.setOnClickListener(v -> {
+            // Тест идёт по введённому адресу сразу, не дожидаясь
+            // «Сохранить»: опечатку в URL видно мгновенно.
+            prefs.edit()
+                    .putString("webhook_url",
+                            url.getText().toString().trim())
+                    .putString("webhook_secret",
+                            secret.getText().toString().trim())
+                    .apply();
+
+            testWebhook();
+        });
+        layout.addView(test);
+
+        new AlertDialog.Builder(this)
+                .setTitle("🔌 Вебхуки и экшены")
+                .setView(layout)
+                .setNegativeButton("Закрыть", null)
+                .show();
+    }
+
+    // Тестовый POST: {type: "test"} на адрес из настроек.
+    // Проверяем именно доставку, а не «сохранено ли».
+    private void testWebhook() {
+        String url = prefs.getString("webhook_url", "").trim();
+
+        if (!url.startsWith("http://")
+                && !url.startsWith("https://")) {
+            message("Сначала укажите адрес https://…");
+            return;
+        }
+
+        String secret = prefs.getString("webhook_secret", "").trim();
+
+        executor.execute(() -> {
+            String result;
+
+            try {
+                JSONObject json = new JSONObject();
+                json.put("type", "test");
+                json.put("receivedAt", System.currentTimeMillis());
+                json.put("event",
+                        new JSONObject().put(
+                                "source", "LiveGiftStudio"));
+
+                okhttp3.Request.Builder builder =
+                        new okhttp3.Request.Builder()
+                                .url(url)
+                                .post(okhttp3.RequestBody.create(
+                                        okhttp3.MediaType.parse(
+                                                "application/json; charset=utf-8"),
+                                        json.toString()))
+                                .header(
+                                        "X-LiveGiftStudio-Event",
+                                        "test");
+
+                if (!secret.isEmpty()) {
+                    builder.header(
+                            "X-LiveGiftStudio-Secret", secret);
+                }
+
+                try (okhttp3.Response response =
+                             // switchHttpClient — быстрый клиент (10/15 с),
+                             // чтобы тест не висел минуту.
+                             switchHttpClient
+                                     .newCall(builder.build())
+                                     .execute()) {
+                    result = response.isSuccessful()
+                            ? "Тест доставлен: код " + response.code()
+                            : "Сервис ответил кодом " + response.code();
+                }
+            } catch (Exception error) {
+                result = "Не доставлено: " + error.getMessage();
+            }
+
+            final String text = result;
+            runOnUiThread(() -> message(text));
+        });
     }
 
     private void showDaTokenDialog() {
