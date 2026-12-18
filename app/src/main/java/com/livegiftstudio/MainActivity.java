@@ -2595,7 +2595,7 @@ private void deleteLibrarySound(String category, int index) {
         layout.addView(find);
 
         TextView status = new TextView(this);
-        status.setTextColor(0xFFB4C6E7);
+        status.setTextColor(0xFF334155);
         status.setTextSize(13);
         status.setPadding(0, dp(4), 0, dp(4));
         layout.addView(status);
@@ -2686,7 +2686,7 @@ private void deleteLibrarySound(String category, int index) {
 
                     TextView row = new TextView(this);
                     row.setText("🎵 " + name);
-                    row.setTextColor(Color.WHITE);
+                    row.setTextColor(0xFF172033);
                     row.setTextSize(15);
                     row.setPadding(dp(8), dp(11), dp(8), dp(11));
                     row.setOnClickListener(v -> downloadTikfinitySound(
