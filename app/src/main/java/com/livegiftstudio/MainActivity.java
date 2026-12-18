@@ -760,26 +760,9 @@ setBackgroundColor(
 
             addMenuRow(
                     "📚\nМоя\nмедиатека", 0xFF00C853,
-                    "📁\nЗагрузить\nмедиафайлы", 0xFF008CFF,
+                    "🌐\nСкачать\nиз интернета", 0xFF008CFF,
                     v -> showMediaLibrary(),
-                    v -> {
-                        new AlertDialog.Builder(this)
-                                .setTitle(MainActivity.this.getString(
-                                        R.string.s_zagruzka_media))
-                                .setItems(
-                                        new String[]{
-                                                "📁 Загрузить папку",
-                                                "📄 Загрузить файлы"
-                                        },
-                                        (dialog, which) -> {
-                                            if (which == 0) {
-                                                chooseMediaFolder();
-                                            } else {
-                                                chooseMediaFiles();
-                                            }
-                                        })
-                                .show();
-                    }
+                    v -> showOnlineMediaDialog()
             );
 
             return;
@@ -1119,9 +1102,11 @@ private void showMediaLibraryPicker(int requestCode) {
     if (labels.isEmpty()) {
         new AlertDialog.Builder(this)
                 .setTitle(MainActivity.this.getString(R.string.s_mediateka_pusta))
-                .setMessage("Импортируй папку с GIF: "
-                        + "меню → «Импорт папки GIF».")
-                .setPositiveButton(MainActivity.this.getString(R.string.s_import_papki),
+                .setMessage("Скачай GIF, видео или фото из интернета "
+                        + "или импортируй папку: меню → «Скачать из интернета».")
+                .setPositiveButton("🌐 Из интернета",
+                        (d, w) -> showOnlineMediaDialog())
+                .setNeutralButton(MainActivity.this.getString(R.string.s_import_papki),
                         (d, w) -> chooseMediaFolder())
                 .setNegativeButton(MainActivity.this.getString(R.string.s_zakryt), null)
                 .show();
@@ -2633,30 +2618,108 @@ private void deleteLibrarySound(String category, int index) {
 
         new Thread(() -> {
             ArrayList<String[]> items = new ArrayList<>();
+            java.util.HashSet<String> seen = new java.util.HashSet<>();
             String error = null;
 
             try {
                 String q = query == null ? "" : query.trim();
-                String url = q.isEmpty()
-                        ? "https://www.myinstants.com/en/index/us/"
-                        : "https://www.myinstants.com/en/search/?name="
-                                + Uri.encode(q);
 
-                okhttp3.Request request = new okhttp3.Request.Builder()
-                        .url(url)
-                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13)")
-                        .build();
+                // Если запрос на русском — ищем ещё и английский перевод,
+                // чтобы находилось больше звуков.
+                ArrayList<String> queries = new ArrayList<>();
+                queries.add(q);
 
-                try (okhttp3.Response response =
-                             httpClient.newCall(request).execute()) {
-                    if (response.isSuccessful() && response.body() != null) {
-                        items.addAll(parseMyInstants(response.body().string()));
-                    } else {
-                        error = "Сервер ответил " + response.code();
+                if (!q.isEmpty()) {
+                    String translated = translateSoundQuery(q);
+                    if (!translated.isEmpty()
+                            && !translated.equalsIgnoreCase(q)) {
+                        queries.add(translated);
+                    }
+                }
+
+                for (int qi = 0; qi < queries.size(); qi++) {
+                    String search = queries.get(qi);
+                    int maxPages = search.isEmpty() ? 4 : 8;
+
+                    for (int page = 1; page <= maxPages; page++) {
+                        final int pageNum = page;
+                        final String searchLabel = search;
+
+                        runOnUiThread(() -> {
+                            if (searchLabel.isEmpty()) {
+                                status.setText("⏳ Загрузка каталога… страница "
+                                        + pageNum);
+                            } else {
+                                status.setText("⏳ Ищу «" + searchLabel
+                                        + "»… страница " + pageNum);
+                            }
+                        });
+
+                        String url;
+                        if (search.isEmpty()) {
+                            url = "https://www.myinstants.com/en/index/us/";
+                            if (page > 1) url += "?page=" + page;
+                        } else {
+                            url = "https://www.myinstants.com/en/search/?name="
+                                    + Uri.encode(search);
+                            if (page > 1) url += "&page=" + page;
+                        }
+
+                        ArrayList<String[]> pageItems;
+                        try {
+                            okhttp3.Request request =
+                                    new okhttp3.Request.Builder()
+                                            .url(url)
+                                            .header("User-Agent",
+                                                    "Mozilla/5.0 (Linux; Android 13)")
+                                            .build();
+
+                            pageItems = new ArrayList<>();
+                            try (okhttp3.Response response =
+                                         httpClient.newCall(request).execute()) {
+                                if (response.isSuccessful()
+                                        && response.body() != null) {
+                                    pageItems.addAll(parseMyInstants(
+                                            response.body().string()));
+                                } else if (items.isEmpty() && page == 1
+                                        && qi == 0) {
+                                    error = "Сервер ответил "
+                                            + response.code();
+                                }
+                            }
+                        } catch (Exception e) {
+                            if (items.isEmpty()) {
+                                error = "Нет связи с MyInstants: "
+                                        + e.getMessage();
+                            }
+                            break;
+                        }
+
+                        int addedThisPage = 0;
+                        for (String[] item : pageItems) {
+                            if (seen.add(item[1])) {
+                                items.add(item);
+                                addedThisPage++;
+                            }
+                        }
+
+                        if (pageItems.isEmpty() || addedThisPage == 0) {
+                            break;
+                        }
+
+                        if (items.size() >= 150) {
+                            break;
+                        }
+                    }
+
+                    if (items.size() >= 150) {
+                        break;
                     }
                 }
             } catch (Exception e) {
-                error = "Нет связи с MyInstants: " + e.getMessage();
+                if (items.isEmpty()) {
+                    error = "Нет связи с MyInstants: " + e.getMessage();
+                }
             }
 
             final ArrayList<String[]> found = items;
@@ -2671,30 +2734,167 @@ private void deleteLibrarySound(String category, int index) {
                 }
 
                 if (found.isEmpty()) {
-                    status.setText("Ничего не нашлось. Попробуй другой запрос.");
+                    status.setText("Ничего не нашлось. Попробуй другой запрос "
+                            + "(например, по-английски: fart, cat, laugh).");
                     return;
                 }
 
                 status.setText("Найдено: " + found.size()
-                        + ". Нажми на звук, чтобы скачать и назначить.");
+                        + ". ▶ — послушать, ⬇ — скачать и назначить.");
 
-                int limit = Math.min(found.size(), 60);
+                int limit = Math.min(found.size(), 120);
 
                 for (int i = 0; i < limit; i++) {
                     final String name = found.get(i)[0];
                     final String soundUrl = found.get(i)[1];
-
-                    TextView row = new TextView(this);
-                    row.setText("🎵 " + name);
-                    row.setTextColor(0xFF172033);
-                    row.setTextSize(15);
-                    row.setPadding(dp(8), dp(11), dp(8), dp(11));
-                    row.setOnClickListener(v -> downloadTikfinitySound(
-                            soundUrl, name, giftKey, giftName, status, dialog));
-                    list.addView(row);
+                    addOnlineSoundRow(list, name, soundUrl,
+                            giftKey, giftName, status, dialog);
                 }
             });
         }).start();
+    }
+
+    private String translateSoundQuery(String query) {
+        String[] tokens = query.toLowerCase(Locale.ROOT).split("\\s+");
+        StringBuilder result = new StringBuilder();
+        boolean translated = false;
+
+        String[][] stems = {
+                {"смех", "laugh"}, {"рж", "laugh"}, {"хаха", "laugh"},
+                {"кот", "cat"}, {"кош", "cat"}, {"собак", "dog"},
+                {"пёс", "dog"}, {"пес", "dog"}, {"щен", "dog"},
+                {"перд", "fart"}, {"пук", "fart"}, {"бзд", "fart"},
+                {"крик", "scream"}, {"ор", "scream"}, {"вопл", "scream"},
+                {"плач", "cry"}, {"плак", "cry"}, {"рев", "cry"},
+                {"поцел", "kiss"}, {"чмок", "kiss"}, {"храп", "snore"},
+                {"чих", "sneeze"}, {"зево", "yawn"}, {"музык", "music"},
+                {"барабан", "drum"}, {"бум", "boom"}, {"вау", "wow"},
+                {"звон", "bell"}, {"двер", "door"}, {"выстрел", "gun"},
+                {"взрыв", "explosion"}, {"дожд", "rain"}, {"гром", "thunder"},
+                {"птиц", "bird"}, {"утк", "duck"}, {"лягуш", "frog"},
+                {"лошад", "horse"}, {"конь", "horse"}, {"коров", "cow"},
+                {"свин", "pig"}, {"коз", "goat"}, {"куриц", "chicken"},
+                {"петух", "rooster"}, {"мыш", "mouse"}, {"робот", "robot"},
+                {"лазер", "laser"}, {"монет", "coin"}, {"аплодис", "applause"},
+                {"баян", "meme"}, {"мем", "meme"}, {"прикол", "funny"},
+                {"злой", "angry"}, {"груст", "sad"}, {"танец", "dance"},
+                {"танц", "dance"}, {"песн", "song"}, {"гитар", "guitar"},
+                {"фанфар", "tada"}, {"ошибк", "wrong"}, {"стон", "moan"},
+                {"кашел", "cough"}, {"свист", "whistle"}, {"хлоп", "clap"}
+        };
+
+        for (String token : tokens) {
+            if (token.isEmpty()) continue;
+
+            String mapped = token;
+            for (String[] pair : stems) {
+                if (token.startsWith(pair[0])) {
+                    mapped = pair[1];
+                    translated = true;
+                    break;
+                }
+            }
+
+            if (result.length() > 0) result.append(' ');
+            result.append(mapped);
+        }
+
+        return translated ? result.toString().trim() : "";
+    }
+
+    private void addOnlineSoundRow(
+            LinearLayout list,
+            String name,
+            String soundUrl,
+            String giftKey,
+            String giftName,
+            TextView status,
+            AlertDialog dialog) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(4), dp(4), dp(4), dp(4));
+
+        TextView play = new TextView(this);
+        play.setText("▶");
+        play.setTextColor(0xFF087BFF);
+        play.setTextSize(17);
+        play.setTypeface(null, Typeface.BOLD);
+        play.setPadding(dp(10), dp(7), dp(10), dp(7));
+        play.setOnClickListener(v -> previewOnlineSound(soundUrl, name, status));
+        row.addView(play);
+
+        TextView title = new TextView(this);
+        title.setText(name);
+        title.setTextColor(0xFF172033);
+        title.setTextSize(15);
+        title.setPadding(dp(2), dp(7), dp(6), dp(7));
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setOnClickListener(v -> previewOnlineSound(soundUrl, name, status));
+        row.addView(title, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView download = new TextView(this);
+        download.setText("⬇ Скачать");
+        download.setTextColor(0xFF008C43);
+        download.setTextSize(13);
+        download.setTypeface(null, Typeface.BOLD);
+        download.setPadding(dp(8), dp(7), dp(8), dp(7));
+        download.setOnClickListener(v -> downloadTikfinitySound(
+                soundUrl, name, giftKey, giftName, status, dialog));
+        row.addView(download);
+
+        list.addView(row);
+    }
+
+    private void previewOnlineSound(
+            String soundUrl, String name, TextView status) {
+        stopSfxPreview();
+
+        if (status != null) {
+            status.setText("⏳ Загружаю звук: " + name);
+        }
+
+        try {
+            MediaPlayer player = new MediaPlayer();
+            sfxPreview = player;
+
+            player.setOnPreparedListener(mp -> {
+                if (sfxPreview == mp) {
+                    mp.start();
+                    if (status != null) {
+                        runOnUiThread(() ->
+                                status.setText("▶ Играет: " + name));
+                    }
+                }
+            });
+
+            player.setOnCompletionListener(mp -> {
+                releaseSfx(mp);
+                if (status != null) {
+                    runOnUiThread(() -> status.setText(
+                            "Готово. Нажми ⬇ Скачать, чтобы назначить звук."));
+                }
+            });
+
+            player.setOnErrorListener((mp, what, extra) -> {
+                releaseSfx(mp);
+                if (status != null) {
+                    runOnUiThread(() -> status.setText(
+                            "❌ Не удалось послушать: " + name));
+                }
+                return true;
+            });
+
+            player.setDataSource(soundUrl);
+            player.prepareAsync();
+        } catch (Exception e) {
+            stopSfxPreview();
+            if (status != null) {
+                status.setText("❌ Не удалось послушать: " + name);
+            }
+        }
     }
 
     private ArrayList<String[]> parseMyInstants(String html) {
@@ -2792,10 +2992,23 @@ private void deleteLibrarySound(String category, int index) {
                 String spec = Uri.fromFile(file).toString();
 
                 JSONArray library = getLibrarySounds("memes");
-                JSONObject item = new JSONObject();
-                item.put("name", "TikFinity · " + name);
-                item.put("uri", spec);
-                library.put(item);
+                boolean alreadyInLibrary = false;
+
+                for (int i = 0; i < library.length(); i++) {
+                    JSONObject existing = library.optJSONObject(i);
+                    if (existing != null
+                            && spec.equals(existing.optString("uri", ""))) {
+                        alreadyInLibrary = true;
+                        break;
+                    }
+                }
+
+                if (!alreadyInLibrary) {
+                    JSONObject item = new JSONObject();
+                    item.put("name", "TikFinity · " + name);
+                    item.put("uri", spec);
+                    library.put(item);
+                }
 
                 prefs.edit()
                         .putString(LIBRARY_MEMES, library.toString())
@@ -6344,11 +6557,10 @@ private void showMediaLibrary() {
     if (mediaLibrary.length() == 0) {
         new AlertDialog.Builder(this)
                 .setTitle(MainActivity.this.getString(R.string.s_moya_mediateka))
-                .setMessage("Пока нет файлов.\nЗагрузи папку или отдельные файлы.")
-                .setPositiveButton(MainActivity.this.getString(R.string.s_zagruzit_papku),
-                        (dialog, which) -> chooseMediaFolder())
-                .setNeutralButton(MainActivity.this.getString(R.string.s_zagruzit_fayly),
-                        (dialog, which) -> chooseMediaFiles())
+                .setMessage("Пока нет файлов.\nСкачай GIF, видео или фото "
+                        + "из интернета либо загрузи файлы с телефона.")
+                .setPositiveButton("📥 Загрузить или скачать",
+                        (dialog, which) -> showMediaSourceDialog())
                 .setNegativeButton(MainActivity.this.getString(R.string.s_zakryt), null)
                 .show();
         return;
@@ -6483,32 +6695,649 @@ if (mime == null || mime.isEmpty()) {
 .setNegativeButton(MainActivity.this.getString(R.string.s_otmena), null)
 .show();
 })
-                        .setNeutralButton(MainActivity.this.getString(R.string.s_zagruzit_esche), (d, w) -> {
-                            new AlertDialog.Builder(this)
-                                    .setItems(
-                                            new String[]{
-                                                    "📁 Загрузить папку",
-                                                    "📄 Загрузить файлы"
-                                            },
-                                            (dlg, choice) -> {
-                                                if (choice == 0) {
-                                                    chooseMediaFolder();
-                                                } else {
-                                                    chooseMediaFiles();
-                                                }
-                                            })
-                                    .show();
-                        })
+                        .setNeutralButton(MainActivity.this.getString(R.string.s_zagruzit_esche), (d, w) ->
+                                showMediaSourceDialog())
                         .setNegativeButton(MainActivity.this.getString(R.string.s_nazad),
                                 (d, w) -> showMediaLibrary())
                         .show();
             })
-            .setPositiveButton(MainActivity.this.getString(R.string.s_papka),
-                    (dialog, which) -> chooseMediaFolder())
-            .setNeutralButton(MainActivity.this.getString(R.string.s_fayly),
-                    (dialog, which) -> chooseMediaFiles())
+            .setPositiveButton("📥 Загрузить или скачать",
+                    (dialog, which) -> showMediaSourceDialog())
             .setNegativeButton(MainActivity.this.getString(R.string.s_zakryt), null)
             .show();
+}
+
+private void showMediaSourceDialog() {
+    new AlertDialog.Builder(this)
+            .setTitle("📥 Добавить медиа")
+            .setItems(new String[]{
+                    "🌐 Скачать из интернета (GIF, видео, фото)",
+                    "📁 Загрузить папку",
+                    "📄 Загрузить файлы"
+            }, (dialog, which) -> {
+                if (which == 0) {
+                    showOnlineMediaDialog();
+                } else if (which == 1) {
+                    chooseMediaFolder();
+                } else {
+                    chooseMediaFiles();
+                }
+            })
+            .setNegativeButton(MainActivity.this.getString(R.string.s_zakryt), null)
+            .show();
+}
+
+private void showOnlineMediaDialog() {
+    LinearLayout layout = new LinearLayout(this);
+    layout.setOrientation(LinearLayout.VERTICAL);
+    layout.setPadding(dp(12), dp(8), dp(12), dp(4));
+
+    TextView directLabel = new TextView(this);
+    directLabel.setText("🔗 Прямая ссылка на файл (GIF, MP4, JPG, PNG, WEBP)");
+    directLabel.setTextColor(0xFF172033);
+    directLabel.setTextSize(14);
+    directLabel.setTypeface(null, Typeface.BOLD);
+    layout.addView(directLabel);
+
+    EditText urlInput = new EditText(this);
+    urlInput.setHint("https://...");
+    urlInput.setSingleLine(true);
+    layout.addView(urlInput);
+
+    Button downloadUrl = new Button(this);
+    downloadUrl.setText("⬇ Скачать по ссылке");
+    downloadUrl.setAllCaps(false);
+    layout.addView(downloadUrl);
+
+    TextView searchLabel = new TextView(this);
+    searchLabel.setText("🔎 Найти в интернете");
+    searchLabel.setTextColor(0xFF172033);
+    searchLabel.setTextSize(14);
+    searchLabel.setTypeface(null, Typeface.BOLD);
+    searchLabel.setPadding(0, dp(8), 0, 0);
+    layout.addView(searchLabel);
+
+    EditText query = new EditText(this);
+    query.setHint("Кот, смех, танец…");
+    query.setSingleLine(true);
+    layout.addView(query);
+
+    LinearLayout searchButtons = new LinearLayout(this);
+    searchButtons.setOrientation(LinearLayout.HORIZONTAL);
+
+    Button gifBtn = new Button(this);
+    gifBtn.setText("🎞 GIF и видео");
+    gifBtn.setAllCaps(false);
+    searchButtons.addView(gifBtn, new LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+    Button photoBtn = new Button(this);
+    photoBtn.setText("🖼 Фото");
+    photoBtn.setAllCaps(false);
+    searchButtons.addView(photoBtn, new LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+    layout.addView(searchButtons);
+
+    TextView status = new TextView(this);
+    status.setText("Вставь ссылку или найди GIF, видео и фото. "
+            + "Скачанное попадёт в «Мою медиатеку».");
+    status.setTextColor(0xFF334155);
+    status.setTextSize(13);
+    status.setPadding(0, dp(4), 0, dp(4));
+    layout.addView(status);
+
+    ScrollView scroll = new ScrollView(this);
+    LinearLayout results = new LinearLayout(this);
+    results.setOrientation(LinearLayout.VERTICAL);
+    scroll.addView(results);
+    layout.addView(scroll, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(320)));
+
+    AlertDialog dialog = new AlertDialog.Builder(this)
+            .setTitle("🌐 Скачать из интернета")
+            .setView(layout)
+            .setNegativeButton(MainActivity.this.getString(R.string.s_zakryt), null)
+            .create();
+
+    downloadUrl.setOnClickListener(v -> downloadMediaFromUrl(
+            urlInput.getText().toString().trim(), status, results));
+    gifBtn.setOnClickListener(v -> searchTenorMedia(
+            query.getText().toString().trim(), results, status));
+    photoBtn.setOnClickListener(v -> searchOpenversePhotos(
+            query.getText().toString().trim(), results, status));
+
+    dialog.show();
+}
+
+private void addMediaActionButton(
+        LinearLayout row, String text, int color, Runnable action) {
+    TextView button = new TextView(this);
+    button.setText(text);
+    button.setTextColor(color);
+    button.setTextSize(13);
+    button.setTypeface(null, Typeface.BOLD);
+    button.setPadding(dp(8), dp(6), dp(8), dp(6));
+    button.setClickable(true);
+
+    GradientDrawable background = new GradientDrawable();
+    background.setColor(0xFFEAF2FF);
+    background.setCornerRadius(dp(8));
+    button.setBackground(background);
+
+    button.setOnClickListener(v -> action.run());
+
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT);
+    params.setMargins(dp(4), 0, 0, 0);
+    row.addView(button, params);
+}
+
+private void downloadMediaFromUrl(
+        String rawUrl, TextView status, LinearLayout results) {
+    String input = rawUrl == null ? "" : rawUrl.trim();
+
+    if (input.isEmpty()) {
+        status.setText("Вставь ссылку на файл");
+        return;
+    }
+
+    final String urlText =
+            (input.startsWith("http://") || input.startsWith("https://"))
+                    ? input : "https://" + input;
+
+    status.setText("⬇ Скачиваю файл…");
+
+    new Thread(() -> {
+        try {
+            okhttp3.Request request = new okhttp3.Request.Builder()
+                    .url(urlText)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13)")
+                    .build();
+
+            byte[] data;
+            String contentType;
+
+            try (okhttp3.Response response =
+                         httpClient.newCall(request).execute()) {
+                if (!response.isSuccessful() || response.body() == null) {
+                    throw new IOException("Сервер ответил " + response.code());
+                }
+
+                long length = response.body().contentLength();
+                if (length > 60L * 1024L * 1024L) {
+                    throw new IOException("Файл больше 60 МБ");
+                }
+
+                contentType = response.header("Content-Type");
+                data = response.body().bytes();
+            }
+
+            if (data.length == 0) throw new IOException("Пустой файл");
+            if (data.length > 60 * 1024 * 1024) {
+                throw new IOException("Файл больше 60 МБ");
+            }
+
+            String mime = resolveDownloadedMediaMime(
+                    urlText, contentType, data);
+
+            if (mime == null) {
+                throw new IOException(
+                        "Это не GIF/видео/фото. Нужна прямая ссылка на файл, "
+                                + "а не на страницу.");
+            }
+
+            String name = guessDownloadedMediaName(urlText, mime);
+            String saved = saveDownloadedMedia(data, name, mime);
+
+            if (saved == null) {
+                throw new IOException("Не удалось сохранить файл");
+            }
+
+            runOnUiThread(() ->
+                    status.setText("✅ Сохранено в медиатеку: " + saved));
+        } catch (Exception e) {
+            String msg = e.getMessage();
+            if (msg == null || msg.trim().isEmpty()) {
+                msg = "ошибка загрузки";
+            }
+            final String errorText = msg;
+            runOnUiThread(() -> status.setText("❌ " + errorText));
+        }
+    }).start();
+}
+
+private String resolveDownloadedMediaMime(
+        String url, String contentType, byte[] data) {
+    String ct = contentType == null
+            ? "" : contentType.toLowerCase(Locale.ROOT).trim();
+    int semicolon = ct.indexOf(';');
+    if (semicolon >= 0) ct = ct.substring(0, semicolon).trim();
+
+    if (ct.startsWith("image/") || ct.startsWith("video/")) {
+        if (ct.contains("svg")) return null;
+        return ct;
+    }
+
+    // Если сервер не указал тип, определяем по сигнатуре файла.
+    if (data.length >= 6
+            && data[0] == 'G' && data[1] == 'I'
+            && data[2] == 'F' && data[3] == '8') {
+        return "image/gif";
+    }
+    if (data.length >= 8
+            && (data[0] & 0xFF) == 0x89
+            && data[1] == 'P' && data[2] == 'N' && data[3] == 'G') {
+        return "image/png";
+    }
+    if (data.length >= 3
+            && (data[0] & 0xFF) == 0xFF
+            && (data[1] & 0xFF) == 0xD8
+            && (data[2] & 0xFF) == 0xFF) {
+        return "image/jpeg";
+    }
+    if (data.length >= 12
+            && data[0] == 'R' && data[1] == 'I'
+            && data[2] == 'F' && data[3] == 'F'
+            && data[8] == 'W' && data[9] == 'E'
+            && data[10] == 'B' && data[11] == 'P') {
+        return "image/webp";
+    }
+    if (data.length >= 12
+            && data[4] == 'f' && data[5] == 't'
+            && data[6] == 'y' && data[7] == 'p') {
+        return "video/mp4";
+    }
+    if (data.length >= 4
+            && (data[0] & 0xFF) == 0x1A
+            && (data[1] & 0xFF) == 0x45
+            && (data[2] & 0xFF) == 0xDF
+            && (data[3] & 0xFF) == 0xA3) {
+        return "video/webm";
+    }
+
+    String path = Uri.parse(url).getPath();
+    String lower = path == null ? "" : path.toLowerCase(Locale.ROOT);
+
+    if (lower.endsWith(".gif")) return "image/gif";
+    if (lower.endsWith(".mp4") || lower.endsWith(".m4v")) return "video/mp4";
+    if (lower.endsWith(".webm")) return "video/webm";
+    if (lower.endsWith(".mov")) return "video/quicktime";
+    if (lower.endsWith(".3gp")) return "video/3gpp";
+    if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+        return "image/jpeg";
+    }
+    if (lower.endsWith(".png")) return "image/png";
+    if (lower.endsWith(".webp")) return "image/webp";
+
+    return null;
+}
+
+private String guessDownloadedMediaName(String url, String mime) {
+    String name = "";
+
+    try {
+        String path = Uri.parse(url).getPath();
+        if (path != null) {
+            int slash = path.lastIndexOf('/');
+            name = Uri.decode(slash >= 0 ? path.substring(slash + 1) : path);
+        }
+    } catch (Exception ignored) {
+    }
+
+    name = name == null ? "" : name.trim();
+    name = name.replaceAll("[\\\\/:*?\"<>|]", "_");
+
+    if (name.isEmpty()) {
+        name = "media_" + System.currentTimeMillis();
+    }
+
+    if (!name.toLowerCase(Locale.ROOT).contains(".")) {
+        String ext = "bin";
+        if ("image/gif".equals(mime)) ext = "gif";
+        else if ("image/png".equals(mime)) ext = "png";
+        else if ("image/jpeg".equals(mime)) ext = "jpg";
+        else if ("image/webp".equals(mime)) ext = "webp";
+        else if ("video/mp4".equals(mime)) ext = "mp4";
+        else if ("video/webm".equals(mime)) ext = "webm";
+        else if ("video/quicktime".equals(mime)) ext = "mov";
+        else if ("video/3gpp".equals(mime)) ext = "3gp";
+        name = name + "." + ext;
+    }
+
+    if (name.length() > 70) {
+        int dot = name.lastIndexOf('.');
+        String ext = dot > 0 ? name.substring(dot) : "";
+        name = name.substring(0, 60) + ext;
+    }
+
+    return name;
+}
+
+private String saveDownloadedMedia(byte[] data, String safeName, String mime) {
+    File destination = null;
+
+    try {
+        File directory = new File(getFilesDir(), "media_library");
+
+        if (!directory.exists() && !directory.mkdirs()) {
+            return null;
+        }
+
+        String storedName = System.currentTimeMillis() + "_" + safeName;
+        destination = new File(directory, storedName);
+
+        try (FileOutputStream output =
+                     new FileOutputStream(destination)) {
+            output.write(data);
+        }
+
+        JSONArray library;
+        try {
+            library = new JSONArray(
+                    prefs.getString("media_library_items", "[]"));
+        } catch (Exception e) {
+            library = new JSONArray();
+        }
+
+        JSONObject item = new JSONObject();
+        item.put("name", safeName);
+        item.put("file", storedName);
+        item.put("mime", mime == null ? "" : mime);
+
+        library.put(item);
+
+        prefs.edit()
+                .putString("media_library_items", library.toString())
+                .apply();
+
+        lastImportedFileName = storedName;
+        return safeName;
+    } catch (Exception e) {
+        if (destination != null && destination.exists()) {
+            destination.delete();
+        }
+        return null;
+    }
+}
+
+private String decodeHtmlText(String raw) {
+    if (raw == null) return "";
+
+    try {
+        return android.text.Html.fromHtml(raw).toString().trim();
+    } catch (Exception e) {
+        return raw.trim();
+    }
+}
+
+private ArrayList<String[]> parseTenorResults(String html) {
+    ArrayList<String[]> out = new ArrayList<>();
+
+    if (html == null) return out;
+
+    String[] blocks = html.split("<figure class=\"UniversalGifListItem");
+
+    for (int i = 1; i < blocks.length; i++) {
+        String block = blocks[i];
+        int blockEnd = block.indexOf("</figure>");
+        if (blockEnd > 0) block = block.substring(0, blockEnd);
+
+        String mp4 = "";
+        int mp4Tag = block.indexOf("type=\"video/mp4\"");
+        if (mp4Tag >= 0) {
+            int srcset = block.indexOf("srcset=\"", mp4Tag);
+            if (srcset >= 0) {
+                int start = srcset + 8;
+                int stop = block.indexOf('"', start);
+                if (stop > start) {
+                    String value = block.substring(start, stop).trim();
+                    int space = value.indexOf(' ');
+                    if (space > 0) value = value.substring(0, space);
+                    if (value.startsWith("http")) mp4 = value;
+                }
+            }
+        }
+
+        String gif = "";
+        String alt = "";
+        int imgTag = block.indexOf("<img ");
+
+        if (imgTag >= 0) {
+            int tagEnd = block.indexOf('>', imgTag);
+            String tag = tagEnd > imgTag
+                    ? block.substring(imgTag, tagEnd)
+                    : block.substring(imgTag);
+
+            int src = tag.indexOf("src=\"");
+            if (src >= 0) {
+                int start = src + 5;
+                int stop = tag.indexOf('"', start);
+                if (stop > start) {
+                    String value = tag.substring(start, stop);
+                    if (value.startsWith("http")) gif = value;
+                }
+            }
+
+            int altPos = tag.indexOf("alt=\"");
+            if (altPos >= 0) {
+                int start = altPos + 5;
+                int stop = tag.indexOf('"', start);
+                if (stop > start) {
+                    alt = decodeHtmlText(tag.substring(start, stop));
+                }
+            }
+        }
+
+        if (mp4.isEmpty() && gif.isEmpty()) continue;
+
+        String name = alt.trim();
+        if (name.isEmpty()) name = "GIF";
+        if (name.length() > 44) name = name.substring(0, 43) + "…";
+
+        out.add(new String[]{name, mp4, gif});
+    }
+
+    return out;
+}
+
+private void searchTenorMedia(
+        String query, LinearLayout results, TextView status) {
+    final String q = query == null ? "" : query.trim();
+
+    if (q.isEmpty()) {
+        status.setText("Напиши, что искать: кот, смех, танец…");
+        return;
+    }
+
+    status.setText("⏳ Ищу GIF и видео…");
+    results.removeAllViews();
+
+    new Thread(() -> {
+        ArrayList<String[]> items = new ArrayList<>();
+        String error = null;
+
+        try {
+            String slug = Uri.encode(q.replaceAll("\\s+", "-"));
+            String url = "https://tenor.com/search/" + slug + "-gifs";
+
+            okhttp3.Request request = new okhttp3.Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13)")
+                    .build();
+
+            try (okhttp3.Response response =
+                         httpClient.newCall(request).execute()) {
+                if (response.isSuccessful() && response.body() != null) {
+                    items.addAll(parseTenorResults(response.body().string()));
+                } else {
+                    error = "Tenor ответил " + response.code();
+                }
+            }
+        } catch (Exception e) {
+            error = "Нет связи с Tenor: " + e.getMessage();
+        }
+
+        final ArrayList<String[]> found = items;
+        final String failure = error;
+
+        runOnUiThread(() -> {
+            results.removeAllViews();
+
+            if (found.isEmpty()) {
+                status.setText(failure != null
+                        ? "❌ " + failure
+                        : "Ничего не нашлось. Попробуй другой запрос.");
+                return;
+            }
+
+            status.setText("Найдено: " + found.size()
+                    + ". Нажми ⬇ GIF или ⬇ MP4 — файл попадёт в медиатеку.");
+
+            for (String[] item : found) {
+                final String name = item[0];
+                final String mp4 = item[1];
+                final String gif = item[2];
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, dp(4), 0, dp(4));
+
+                TextView titleView = new TextView(this);
+                titleView.setText(name);
+                titleView.setTextColor(0xFF172033);
+                titleView.setTextSize(14);
+                titleView.setSingleLine(true);
+                titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                row.addView(titleView, new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                if (!gif.isEmpty()) {
+                    addMediaActionButton(row, "⬇ GIF", 0xFF087BFF,
+                            () -> downloadMediaFromUrl(gif, status, results));
+                }
+                if (!mp4.isEmpty()) {
+                    addMediaActionButton(row, "⬇ MP4", 0xFF008C43,
+                            () -> downloadMediaFromUrl(mp4, status, results));
+                }
+
+                results.addView(row);
+            }
+        });
+    }).start();
+}
+
+private void searchOpenversePhotos(
+        String query, LinearLayout results, TextView status) {
+    final String q = query == null ? "" : query.trim();
+
+    if (q.isEmpty()) {
+        status.setText("Напиши, что искать: кот, природа, город…");
+        return;
+    }
+
+    status.setText("⏳ Ищу фото…");
+    results.removeAllViews();
+
+    new Thread(() -> {
+        ArrayList<String[]> items = new ArrayList<>();
+        String error = null;
+
+        try {
+            String url = "https://api.openverse.org/v1/images/"
+                    + "?page_size=20&q=" + Uri.encode(q);
+
+            okhttp3.Request request = new okhttp3.Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 13)")
+                    .build();
+
+            try (okhttp3.Response response =
+                         httpClient.newCall(request).execute()) {
+                if (response.isSuccessful() && response.body() != null) {
+                    JSONObject root = new JSONObject(response.body().string());
+                    JSONArray array = root.optJSONArray("results");
+
+                    if (array != null) {
+                        for (int i = 0; i < array.length(); i++) {
+                            JSONObject item = array.optJSONObject(i);
+                            if (item == null) continue;
+
+                            String imageUrl = item.optString("url", "");
+                            if (imageUrl.isEmpty()) continue;
+
+                            String title = item.optString("title", "Фото");
+                            if (title.trim().isEmpty()) title = "Фото";
+
+                            items.add(new String[]{
+                                    title,
+                                    imageUrl,
+                                    item.optString("creator", ""),
+                                    item.optString("license", "")
+                            });
+                        }
+                    }
+                } else {
+                    error = "Openverse ответил " + response.code();
+                }
+            }
+        } catch (Exception e) {
+            error = "Нет связи с Openverse: " + e.getMessage();
+        }
+
+        final ArrayList<String[]> found = items;
+        final String failure = error;
+
+        runOnUiThread(() -> {
+            results.removeAllViews();
+
+            if (found.isEmpty()) {
+                status.setText(failure != null
+                        ? "❌ " + failure
+                        : "Ничего не нашлось. Попробуй другой запрос.");
+                return;
+            }
+
+            status.setText("Найдено фото: " + found.size()
+                    + ". Нажми ⬇ Фото — файл попадёт в медиатеку.");
+
+            for (String[] item : found) {
+                final String titleText = item[0];
+                final String imageUrl = item[1];
+                final String creator = item[2];
+                final String license = item[3];
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, dp(4), 0, dp(4));
+
+                String label = titleText;
+                if (!creator.trim().isEmpty()) {
+                    label += " · " + creator.trim();
+                }
+                if (!license.trim().isEmpty()) {
+                    label += " · " + license.trim().toUpperCase(Locale.ROOT);
+                }
+
+                TextView photoView = new TextView(this);
+                photoView.setText(label);
+                photoView.setTextColor(0xFF172033);
+                photoView.setTextSize(14);
+                photoView.setSingleLine(true);
+                photoView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                row.addView(photoView, new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                addMediaActionButton(row, "⬇ Фото", 0xFF087BFF,
+                        () -> downloadMediaFromUrl(imageUrl, status, results));
+
+                results.addView(row);
+            }
+        });
+    }).start();
 }
 
 private android.view.View createMediaPreview(
