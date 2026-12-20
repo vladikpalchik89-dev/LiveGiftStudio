@@ -67,6 +67,61 @@ public final class SeenDonationIds {
         }
     }
 
+    /**
+     * Сериализация в строку "id:timestamp,id:timestamp" — для
+     * персистентности между перезапусками сервиса. Без org.json,
+     * чтобы класс оставался чистым Java и работал в unit-тестах.
+     */
+    public String serialize() {
+        StringBuilder sb = new StringBuilder();
+
+        synchronized (seen) {
+            for (Map.Entry<String, Long> entry : seen.entrySet()) {
+                if (sb.length() > 0) {
+                    sb.append(',');
+                }
+
+                sb.append(entry.getKey())
+                        .append(':')
+                        .append(entry.getValue());
+            }
+        }
+
+        return sb.toString();
+    }
+
+    /** Восстановление из serialize(). Мусор молча пропускается. */
+    public void restoreFrom(String data) {
+        if (data == null || data.isEmpty()) {
+            return;
+        }
+
+        synchronized (seen) {
+            seen.clear();
+
+            for (String part : data.split(",")) {
+                int sep = part.lastIndexOf(':');
+
+                if (sep <= 0) continue;
+
+                String id = part.substring(0, sep);
+                long at;
+
+                try {
+                    at = Long.parseLong(part.substring(sep + 1));
+                } catch (NumberFormatException error) {
+                    continue;
+                }
+
+                if (id.isEmpty()) continue;
+
+                seen.put(id, at);
+            }
+
+            prune(System.currentTimeMillis());
+        }
+    }
+
     public int size() {
         synchronized (seen) {
             return seen.size();

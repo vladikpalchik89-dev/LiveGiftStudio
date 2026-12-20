@@ -288,6 +288,9 @@ private void startForegroundNotification() {
     // Один общий дедуп для WebSocket и прямого опроса DonationAlerts.
     // Доступ из двух потоков: main (WS) и donationExecutor (опрос).
     private final SeenDonationIds seenDonationIds = new SeenDonationIds();
+
+    // Персистентный дедуп: id:timestamp,... — переживает рестарт сервиса.
+    private static final String PREF_SEEN_DONATIONS = "seen_donations";
     private final java.util.concurrent.ExecutorService donationExecutor =
             java.util.concurrent.Executors.newSingleThreadExecutor();
     private Runnable donationPollTask;
@@ -339,6 +342,12 @@ public void onCreate() {
 
     prefs = getSharedPreferences(
             "LiveGiftStudio", MODE_PRIVATE);
+
+    // Дедуп донатов персистентный: после рестарта сервиса старые
+    // донаты DonationAlerts уже помечены как виденные и не
+    // озвучиваются повторно.
+    seenDonationIds.restoreFrom(
+            prefs.getString(PREF_SEEN_DONATIONS, ""));
 
     loadCachedRates();
     donationExecutor.execute(this::refreshRatesIfNeeded);
@@ -2237,7 +2246,24 @@ private boolean markDonationSeen(String id) {
         return true;
     }
 
-    return seenDonationIds.markSeen(id);
+    boolean fresh = seenDonationIds.markSeen(id);
+
+    if (fresh) {
+        // Дубли периодически приходят заново после рестартов
+        // сервиса/сервера — дедуп держим в prefs.
+        try {
+            prefs.edit()
+                    .putString(
+                            PREF_SEEN_DONATIONS,
+                            seenDonationIds.serialize())
+                    .apply();
+        } catch (Exception error) {
+            android.util.Log.w(
+                    TAG, "Не удалось сохранить дедуп донатов", error);
+        }
+    }
+
+    return fresh;
 }
 
 private void loadCachedRates() {
@@ -2458,6 +2484,11 @@ private void pollDonationsOnce() {
         donationPollToken = token;
         donationPollStarted = false;
         seenDonationIds.clear();
+
+        // Новый аккаунт — старые id чужие, чистим и персистентный дедуп.
+        prefs.edit()
+                .putString(PREF_SEEN_DONATIONS, "")
+                .apply();
     }
 
     try {

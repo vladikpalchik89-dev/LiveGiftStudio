@@ -71,4 +71,40 @@ public class SeenDonationIdsTest {
         assertTrue(seen.size() <= 500);
         assertTrue(seen.size() >= 250);
     }
+
+    @Test
+    public void serializeRestoreKeepsDedup() {
+        SeenDonationIds original = new SeenDonationIds();
+
+        assertTrue(original.markSeen("42"));
+        assertTrue(original.markSeen("77"));
+
+        String data = original.serialize();
+
+        SeenDonationIds restored = new SeenDonationIds();
+
+        restored.restoreFrom(data);
+
+        assertEquals(2, restored.size());
+
+        // После восстановления тот же id уже не «новый».
+        assertFalse(restored.markSeen("42"));
+        assertFalse(restored.markSeen("77"));
+        assertTrue(restored.markSeen("100"));
+    }
+
+    @Test
+    public void restoreFromGarbageIsEmpty() {
+        SeenDonationIds seen = new SeenDonationIds();
+
+        seen.restoreFrom(null);
+        seen.restoreFrom("");
+        seen.restoreFrom("мусор,::,42:не-число");
+
+        assertEquals(0, seen.size());
+
+        // После мусора дедуп продолжает нормально работать.
+        assertTrue(seen.markSeen("42"));
+        assertFalse(seen.markSeen("42"));
+    }
 }
