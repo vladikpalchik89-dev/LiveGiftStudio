@@ -1008,8 +1008,10 @@ if (type.equals("test_donation")) {
                     lastGiftEventTime = now;
 
                     // Продолжение комбо: тот же зритель шлёт тот же
-                    // подарок с растущим repeatCount. Звук уже играет —
-                    // перезапускать его на каждом тике не нужно.
+                    // подарок с растущим repeatCount. Оверлей и статистику
+                    // на каждом тике не дублируем, но звук играем на
+                    // каждом тике — по просьбе: на комбо из роз звук
+                    // должен работать весь стрик, а не один раз.
                     String comboKey = username + "|" + gift;
                     boolean comboContinuation =
                             comboKey.equals(lastComboKey)
@@ -1060,7 +1062,7 @@ if (type.equals("test_donation")) {
                                     + "\n@" + username;
 
                     int giftCoins = getGiftCoins(gift);
-                    final boolean playSound = !comboContinuation;
+                    final boolean playSound = true;
 
                     handler.post(() -> {
                         if (!destroyed) {

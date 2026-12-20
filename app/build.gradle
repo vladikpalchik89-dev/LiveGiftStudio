@@ -13,15 +13,48 @@ android {
     namespace 'com.livegiftstudio'
     compileSdk 35
 
+    // Каждый прогон CI даёт новый номер: APK ставится поверх старого
+    // как обновление, без удаления приложения.
+    def ciRun = System.getenv("GITHUB_RUN_NUMBER")
+    def stableCode = ciRun != null ? ciRun.toInteger() : 13
+
     defaultConfig {
         applicationId 'com.livegiftstudio'
         minSdk 23
         targetSdk 35
-        versionCode 12
-        versionName '1.9.2'
+        versionCode stableCode
+        versionName '1.10.' + stableCode
 
         buildConfigField "String", "SWITCH_KEY", "\"${lgsSwitchKey}\""
         buildConfigField "String", "ORDERS_KEY", "\"${lgsOrdersKey}\""
+    }
+
+    // Стабильный ключ подписи: файл ci.keystore живёт в репозитории
+    // (в первый раз его генерирует CI). Без него каждый прогон Actions
+    // подписывает APK новым debug-ключом, и Android не даёт ставить
+    // обновление поверх — приходится удалять приложение.
+    signingConfigs {
+        ci {
+            storeFile rootProject.file('ci.keystore')
+            storePassword 'livegiftstudio'
+            keyAlias 'livegiftstudio'
+            keyPassword 'livegiftstudio'
+            storeType 'PKCS12'
+        }
+    }
+
+    buildTypes {
+        debug {
+            if (rootProject.file('ci.keystore').exists()) {
+                signingConfig signingConfigs.ci
+            }
+        }
+        release {
+            if (rootProject.file('ci.keystore').exists()) {
+                signingConfig signingConfigs.ci
+            }
+            minifyEnabled false
+        }
     }
 
     buildFeatures {

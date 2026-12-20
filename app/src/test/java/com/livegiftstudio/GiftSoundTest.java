@@ -91,6 +91,11 @@ public class GiftSoundTest {
     public void unknownNamesUseGenericFallback() {
         assertEquals("some_new_gift", GiftSound.keyForName("Some New Gift"));
         assertEquals("default", GiftSound.keyForName(""));
-        assertEquals("default", GiftSound.keyForName("Неизвестный подарок"));
+
+        // Кириллица не выбрасывается: иначе все незнакомые русские
+        // подарки получают ключ «default» и играют чужой стандартный
+        // звук вместо назначенного.
+        assertEquals("неизвестный_подарок",
+                GiftSound.keyForName("Неизвестный подарок"));
     }
 }

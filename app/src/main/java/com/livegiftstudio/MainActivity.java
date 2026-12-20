@@ -133,6 +133,8 @@ private static final int PICK_MEDIA_FILES = 509;
 private static final int PICK_ANIMATION_FOLLOWER = 601;
 private static final int PICK_ANIMATION_DONATION = 602;
 private static final int PICK_ANIMATION_GIFT = 603;
+// Выбор zip-бэкапа звуков/настроек («♻️ Восстановить бэкап»)
+private static final int PICK_BACKUP = 9101;
 private String selectedAnimationType = "follower";
     private String lastImportedFileName;
     private int autoAssignedCount;
@@ -936,6 +938,23 @@ setBackgroundColor(
             );
 
             return;
+        }
+
+        if (key.equals("settings")) {
+            addSectionHeader("💾 СОХРАНЕНИЕ ЗВУКОВ");
+
+            addMenuRow(
+                    "💾\nСохранить\nбэкап", 0xFF00C853,
+                    "♻️\nВосстановить\nбэкап", 0xFF087BFF,
+                    v -> exportBackup(),
+                    v -> importBackup()
+            );
+
+            addInfoText("Бэкап хранит назначенные звуки подарков, "
+                    + "скачанные из интернета звуки, медиатеку и иконки "
+                    + "в один zip-файл в Download/LiveGiftStudio. "
+                    + "Токены (DonationAlerts, ключи доступа) для "
+                    + "безопасности не переносятся.");
         }
 
         addSectionHeader("🏦 ДОНАТЫ");
@@ -3640,6 +3659,17 @@ if (requestCode == PICK_MEDIA_FILES) {
 
     return;
 }
+// Обработка выбора zip-бэкапа
+if (requestCode == PICK_BACKUP) {
+    if (resultCode != RESULT_OK || data == null
+            || data.getData() == null) {
+        return;
+    }
+
+    restoreBackup(data.getData());
+
+    return;
+}
 // Обработка звуков библиотеки
 if (requestCode >= 504 && requestCode <= 507) {
 
@@ -4749,6 +4779,369 @@ if (requestCode == PICK_DONATION_SOUND) {
             } catch (Exception error) {
                 runOnUiThread(() ->
                         message("Ошибка экспорта: " + error.getMessage()));
+            }
+        });
+    }
+
+    // Секретные ключи в бэкап не пишем: файл лежит в общей папке
+    // Download, где его может прочитать другое приложение. Их вводят
+    // один раз заново в меню «Ключи доступа» / «Токен DonationAlerts».
+    private static final java.util.Set<String> BACKUP_SECRET_KEYS =
+            new java.util.HashSet<>(java.util.Arrays.asList(
+                    "da_token", "server_switch_key", "server_orders_key"));
+
+    // Папки с пользовательскими файлами: скачанные из интернета звуки,
+    // медиатека и иконки подарков.
+    private static final String[] BACKUP_FILE_DIRS = {
+            "tf_online", "media_library", "gift_icons"
+    };
+
+    private void exportBackup() {
+        if (isFinishing() || isDestroyed()) return;
+
+        message("Сохраняю бэкап…");
+
+        executor.execute(() -> {
+            try {
+                JSONObject prefsJson = new JSONObject();
+                Map<String, ?> all = prefs.getAll();
+
+                for (Map.Entry<String, ?> entry : all.entrySet()) {
+                    if (entry == null) continue;
+
+                    String key = entry.getKey();
+
+                    if (key == null || BACKUP_SECRET_KEYS.contains(key)) {
+                        continue;
+                    }
+
+                    // Все значения SharedPreferences строковые или
+                    // примитивы — для бэкапа хватает строки.
+                    prefsJson.put(key, String.valueOf(entry.getValue()));
+                }
+
+                // Список файлов writeBackupZip соберёт сам и положит
+                // в backup.json уже с ним.
+
+                String name = "livegiftstudio-backup-"
+                        + new SimpleDateFormat("yyyyMMdd-HHmmss",
+                                Locale.ROOT).format(new Date())
+                        + ".zip";
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues values = new ContentValues();
+
+                    values.put(
+                            MediaStore.MediaColumns.DISPLAY_NAME, name);
+                    values.put(
+                            MediaStore.MediaColumns.MIME_TYPE,
+                            "application/zip");
+                    values.put(
+                            MediaStore.MediaColumns.RELATIVE_PATH,
+                            Environment.DIRECTORY_DOWNLOADS
+                                    + "/LiveGiftStudio");
+
+                    android.net.Uri uri = getContentResolver().insert(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                            values);
+
+                    if (uri == null) {
+                        throw new IOException(
+                                "Не удалось создать файл");
+                    }
+
+                    try (OutputStream out =
+                                 getContentResolver()
+                                         .openOutputStream(uri)) {
+                        if (out == null) {
+                            throw new IOException(
+                                    "Нет потока для записи");
+                        }
+
+                        writeBackupZip(out, prefsJson);
+                    }
+
+                    final String path =
+                            "Download/LiveGiftStudio/" + name;
+
+                    runOnUiThread(() ->
+                            message("Бэкап готов: " + path));
+                } else {
+                    File dir = new File(
+                            Environment.getExternalStorageDirectory(),
+                            "Download/LiveGiftStudio");
+
+                    if (!dir.exists()) {
+                        dir.mkdirs();
+                    }
+
+                    File file = new File(dir, name);
+
+                    try (FileOutputStream out =
+                                 new FileOutputStream(file)) {
+                        writeBackupZip(out, prefsJson);
+                    }
+
+                    runOnUiThread(() ->
+                            message("Бэкап готов: "
+                                    + file.getAbsolutePath()));
+                }
+            } catch (Exception error) {
+                runOnUiThread(() ->
+                        message("Ошибка бэкапа: " + error.getMessage()));
+            }
+        });
+    }
+
+    // Записывает zip: backup.json + файлы из папок tf_online /
+    // media_library / gift_icons. Имена в backup.json — те же
+    // относительные пути, по которым импорт раскладывает их обратно.
+    private void writeBackupZip(OutputStream output, JSONObject prefsJson)
+            throws Exception {
+        // Сначала собираем список файлов: backup.json должен содержать
+        // его целиком, а zip пишется последовательно.
+        JSONArray filesJson = new JSONArray();
+
+        for (String dirName : BACKUP_FILE_DIRS) {
+            File dir = new File(getFilesDir(), dirName);
+
+            File[] list = dir.listFiles();
+
+            if (list == null) continue;
+
+            for (File file : list) {
+                if (file.isFile()) {
+                    filesJson.put(dirName + "/" + file.getName());
+                }
+            }
+        }
+
+        JSONObject backup = new JSONObject();
+
+        backup.put("app", "LiveGiftStudio");
+        backup.put("backup_version", 1);
+        backup.put("exported_at",
+                new SimpleDateFormat("yyyy-MM-dd HH:mm:ss",
+                        Locale.ROOT).format(new Date()));
+        backup.put("prefs", prefsJson);
+        backup.put("files", filesJson);
+
+        java.util.zip.ZipOutputStream zip =
+                new java.util.zip.ZipOutputStream(output);
+        byte[] buffer = new byte[8192];
+
+        try {
+            zip.putNextEntry(new java.util.zip.ZipEntry("backup.json"));
+
+            zip.write(backup.toString()
+                    .getBytes(StandardCharsets.UTF_8));
+
+            zip.closeEntry();
+
+            for (int i = 0; i < filesJson.length(); i++) {
+                String entryName = filesJson.optString(i);
+
+                File file = new File(getFilesDir(), entryName);
+
+                if (!file.isFile()) continue;
+
+                zip.putNextEntry(
+                        new java.util.zip.ZipEntry(
+                                "files/" + entryName));
+
+                try (java.io.FileInputStream in =
+                             new java.io.FileInputStream(file)) {
+                    int read;
+
+                    while ((read = in.read(buffer)) > 0) {
+                        zip.write(buffer, 0, read);
+                    }
+                }
+
+                zip.closeEntry();
+            }
+        } finally {
+            try {
+                zip.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void importBackup() {
+        if (isFinishing() || isDestroyed()) return;
+
+        new AlertDialog.Builder(this)
+                .setTitle("♻️ Восстановление из бэкапа")
+                .setMessage("Выбери файл livegiftstudio-backup-*.zip "
+                        + "из папки Download/LiveGiftStudio. Настройки "
+                        + "и файлы добавятся к текущим, ничего не удалится.")
+                .setPositiveButton("Выбрать файл",
+                        (dialog, which) -> {
+                            Intent intent =
+                                    new Intent(
+                                            Intent.ACTION_OPEN_DOCUMENT);
+
+                            intent.addCategory(
+                                    Intent.CATEGORY_OPENABLE);
+                            intent.setType("application/zip");
+                            intent.putExtra(
+                                    Intent.EXTRA_MIME_TYPES,
+                                    new String[]{
+                                            "application/zip",
+                                            "application/x-zip-compressed",
+                                            "application/octet-stream"
+                                    });
+                            intent.addFlags(
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                            try {
+                                startActivityForResult(
+                                        intent, PICK_BACKUP);
+                            } catch (Exception error) {
+                                message(
+                                        "Не удалось открыть выбор файла: "
+                                                + error.getMessage());
+                            }
+                        })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void restoreBackup(Uri zipUri) {
+        message("Восстанавливаю бэкап…");
+
+        executor.execute(() -> {
+            int filesRestored = 0;
+            int prefsRestored = 0;
+
+            try {
+                java.util.zip.ZipInputStream zip =
+                        new java.util.zip.ZipInputStream(
+                                getContentResolver().openInputStream(zipUri));
+
+                JSONObject backup = null;
+                byte[] buffer = new byte[8192];
+
+                try {
+                    java.util.zip.ZipEntry entry;
+
+                    while ((entry = zip.getNextEntry()) != null) {
+                        String entryName = entry.getName();
+
+                        if (entryName == null
+                                || entryName.contains("..")) {
+                            continue;
+                        }
+
+                        if ("backup.json".equals(entryName)) {
+                            java.io.ByteArrayOutputStream bytes =
+                                    new java.io.ByteArrayOutputStream();
+                            int read;
+
+                            while ((read = zip.read(buffer)) > 0) {
+                                bytes.write(buffer, 0, read);
+                            }
+
+                            backup = new JSONObject(
+                                    new String(
+                                            bytes.toByteArray(),
+                                            StandardCharsets.UTF_8));
+
+                            continue;
+                        }
+
+                        if (!entryName.startsWith("files/")
+                                || entry.isDirectory()) {
+                            continue;
+                        }
+
+                        String relative = entryName.substring(
+                                "files/".length());
+
+                        // Раскладываем только в свои папки: tf_online,
+                        // media_library, gift_icons.
+                        String[] parts = relative.split("/", 2);
+
+                        if (parts.length != 2
+                                || !java.util.Arrays.asList(
+                                        BACKUP_FILE_DIRS)
+                                        .contains(parts[0])) {
+                            continue;
+                        }
+
+                        File target = new File(
+                                new File(getFilesDir(), parts[0]),
+                                new File(parts[1]).getName());
+
+                        File parent = target.getParentFile();
+
+                        if (parent != null && !parent.exists()) {
+                            parent.mkdirs();
+                        }
+
+                        try (FileOutputStream out =
+                                     new FileOutputStream(target)) {
+                            int read;
+
+                            while ((read = zip.read(buffer)) > 0) {
+                                out.write(buffer, 0, read);
+                            }
+                        }
+
+                        filesRestored++;
+                    }
+                } finally {
+                    try {
+                        zip.close();
+                    } catch (Exception ignored) {
+                    }
+                }
+
+                if (backup == null) {
+                    final int files = filesRestored;
+
+                    runOnUiThread(() ->
+                            message("В backup.json нет данных. "
+                                    + "Восстановлено файлов: " + files));
+                    return;
+                }
+
+                JSONObject prefsJson = backup.optJSONObject("prefs");
+                SharedPreferences.Editor editor = prefs.edit();
+
+                if (prefsJson != null) {
+                    java.util.Iterator<String> keys =
+                            prefsJson.keys();
+
+                    while (keys.hasNext()) {
+                        String key = keys.next();
+
+                        if (key == null
+                                || BACKUP_SECRET_KEYS.contains(key)) {
+                            continue;
+                        }
+
+                        editor.putString(key, prefsJson.optString(key));
+                        prefsRestored++;
+                    }
+
+                    editor.apply();
+                }
+
+                final int files = filesRestored;
+                final int prefsCount = prefsRestored;
+
+                runOnUiThread(() -> {
+                    message("Готово: настроек " + prefsCount
+                            + ", файлов " + files
+                            + ". Токены (DonationAlerts, ключи доступа) "
+                            + "не переносятся — введи их во вкладке API.");
+                });
+            } catch (Exception error) {
+                runOnUiThread(() ->
+                        message("Ошибка восстановления: "
+                                + error.getMessage()));
             }
         });
     }

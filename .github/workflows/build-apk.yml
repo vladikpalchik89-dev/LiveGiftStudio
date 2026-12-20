@@ -40,6 +40,36 @@ jobs:
       - name: Check server syntax
         run: node --check server.js
 
+      # Стабильный ключ подписи. Без него каждый прогон Actions создаёт
+      # новый debug-ключ, и Android не даёт ставить APK поверх старого —
+      # приходилось удалять приложение. Ключ генерируется один раз,
+      # коммитится в репозиторий и дальше переиспользуется.
+      - name: Ensure stable signing keystore
+        run: |
+          if [ ! -f ci.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore ci.keystore -storetype PKCS12 \
+              -alias livegiftstudio \
+              -keyalg RSA -keysize 2048 -validity 10950 \
+              -storepass livegiftstudio -keypass livegiftstudio \
+              -dname "CN=LiveGiftStudio, OU=CI, O=LiveGiftStudio, C=KZ"
+            if [ "${{ github.event_name }}" = "push" ]; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add -f ci.keystore
+              git commit -m "ci: стабильный ключ подписи APK"
+              for i in 1 2 3; do
+                if git push origin HEAD:main; then
+                  echo "Ключ закоммичен: следующие сборки подпишутся им же."
+                  break
+                fi
+                git pull --rebase origin main || true
+              done
+            fi
+          else
+            echo "ci.keystore найден — подписываем стабильным ключом."
+          fi
+
       # Ключи сервера НЕ передаём в сборку: они попадали бы в публичный APK.
       # Пользователь вводит их один раз в приложении → «Ключи доступа».
       - name: Build debug APK
@@ -64,6 +94,19 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           name: LiveGiftStudio ${{ github.run_number }}
+          body: Автоматическая сборка из main (${{ github.sha }})
+          files: app/build/outputs/apk/debug/*.apk
+          make_latest: true
+
+      # Постоянная ссылка на самый свежий APK — она не меняется
+      # от сборки к сборке:
+      # .../releases/latest/download/app-debug.apk
+      - name: Publish APK to latest tag
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: LiveGiftStudio — последняя сборка
           body: Автоматическая сборка из main (${{ github.sha }})
           files: app/build/outputs/apk/debug/*.apk
           make_latest: true
