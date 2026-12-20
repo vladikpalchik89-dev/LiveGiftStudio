@@ -2162,6 +2162,11 @@ private void deleteLibrarySound(String category, int index) {
 }
             
     private void showGiftCatalog() {
+        // Каталог часто открывается после фоновых операций (разбор
+        // папок, раскладка по названиям) — если активность уже ушла,
+        // dialog.show() падает BadTokenException и роняет приложение.
+        if (isFinishing() || isDestroyed()) return;
+
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(14), dp(10), dp(14), dp(4));
